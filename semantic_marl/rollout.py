@@ -1,0 +1,275 @@
+"""
+Episode runner: decentralized execution loop, rewards, metrics and (optionally) training data.
+
+One decision step, for every robot in parallel:
+
+  1. MAP round     each robot broadcasts the cells it sensed since its last message + its pose;
+                   every robot fuses what it received in its own local map
+  2. GRAPH         each robot refreshes its own graph around its pose and around its teammates'
+  3. OBSERVATION   each robot builds its own observation (local map + teammate poses)
+  4. DECISION      each robot queries its own copy of the policy (or a baseline planner)
+  5. INTENT round  robots exchange their chosen node and solve conflicts with a shared rule
+  6. MOTION        robots fly to their nodes; the sensor fires NUM_SIM_STEPS times on the way and
+                   the packets are fused in the robot's own map (and queued for the next MAP round)
+
+The environment is only used for sensing (ground-truth packets), success checks and rewards.
+"""
+
+import numpy as np
+
+from config import (CELL_SIZE, COMM_DELAY, FRONTIER_CELL_SIZE, COMM_DROP_PROB, COMM_RANGE, FOV, FREE, GIF_DIR, MAX_EPISODE_STEP, N_AGENTS,
+                    NODE_RESOLUTION, NUM_SIM_STEPS, R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SENSOR_RANGE,
+                    SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, VELOCITY, W_EXPLORE, W_PROGRESS, W_SEMANTIC_IND,
+                    W_SEMANTIC_TEAM, YAW_RATE)
+from semantic_marl.agent import Agent
+from semantic_marl.buffer import compress_obs
+from semantic_marl.comm import CommChannel, resolve_conflicts
+from semantic_marl.env import SemanticEnv
+from semantic_marl.motion import compute_allowable_heading, smooth_heading_change
+from semantic_marl.privileged import agent_indices_in_own_graph, build_privileged_observation
+from semantic_marl.semantics import relevance_of_room_types
+from semantic_marl.utils import coords_key, get_cell_position_from_coords
+
+
+class Episode:
+    def __init__(self, map_path, planner, n_agents=N_AGENTS, fov=FOV, sensor_range=SENSOR_RANGE,
+                 n_targets=TARGETS_PER_EPISODE, comm_range=COMM_RANGE, comm_drop=COMM_DROP_PROB, comm_delay=COMM_DELAY,
+                 success_mode=SUCCESS_MODE, max_steps=MAX_EPISODE_STEP, seed=None, collect=False, record=False,
+                 gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False):
+        self.rng = np.random.default_rng(seed)
+        self.env = SemanticEnv(map_path, n_agents, fov, sensor_range, n_targets=n_targets, seed=seed)
+        self.comm = CommChannel(n_agents, comm_range, comm_drop, comm_delay, rng=np.random.default_rng(None if seed is None else seed + 1))
+        self.planner = planner
+        self.n_agents = n_agents
+        self.fov = fov
+        self.sensor_range = sensor_range
+        self.success_mode = success_mode
+        self.max_steps = max_steps
+        self.collect = collect
+        self.record = record
+        self.record_substeps = record_substeps
+        self.gif_dir = gif_dir
+        self.device = device
+        self.episode_id = episode_id
+        self.agents = [Agent(i, n_agents, self.env, fov, sensor_range, device) for i in range(n_agents)]
+        for i, a in enumerate(self.agents):
+            a.reset(self.env.start_locations[i], self.env.start_headings[i], self.env.initial_packet, self.env.start_packets[i])
+        self.sem_norm = np.pi * (sensor_range / CELL_SIZE) ** 2 * (fov / 360.0)
+        self.frames = []
+        self.metrics = {}
+
+    # --------------------------------------------------------------------------------- helpers
+    def true_locations(self):
+        return [a.location.copy() for a in self.agents]
+
+    def map_round_and_observe(self, step):
+        """Steps 1-3 for every robot. Returns per-robot (obs, aux)."""
+        positions = self.true_locations()
+        messages = [a.make_map_message(step) for a in self.agents]
+        for m in messages:
+            self.comm.broadcast(m, positions)
+        for a in self.agents:
+            a.receive_map_messages(self.comm.receive(a.id, step, 'map'))
+        out = []
+        for a in self.agents:
+            a.update_graph()
+            out.append(a.build_observation())
+        return out
+
+    def intent_round(self, step, decisions):
+        """Step 5: broadcast intended nodes, every robot solves conflicts locally."""
+        positions = self.true_locations()
+        for a, d in zip(self.agents, decisions):
+            self.comm.broadcast(a.make_intent_message(step, d[2], np.linalg.norm(d[2] - a.location)), positions)
+        finals = []
+        for a, d in zip(self.agents, decisions):
+            intents = {a.id: (d[2], float(np.linalg.norm(d[2] - a.location)))}
+            for m in self.comm.receive(a.id, step, 'intent'):
+                intents[m.sender] = (m.intent, m.intent_dist)
+
+            def alternative(coords, taken, agent=a):
+                # tie-breaking must not depend on the local node order, otherwise two robots that run
+                # the rule on the same intents can reach different conclusions
+                keys, _, all_coords, _, _ = agent.nm.graph_arrays()
+                d = np.round(np.linalg.norm(all_coords - coords, axis=1), 3)
+                order = np.lexsort((all_coords[:, 1], all_coords[:, 0], d))
+                for j in order:
+                    if keys[j] not in taken:
+                        return all_coords[j]
+                return coords
+
+            finals.append(np.asarray(resolve_conflicts(a.id, a.location, intents, alternative), dtype=float))
+        return finals
+
+    def execute(self, step, finals, decisions):
+        """Step 6. Returns per-robot dicts with the raw reward ingredients."""
+        info = [{} for _ in self.agents]
+        cells_path, headings_path = [], []
+        targets = self.env.remaining_targets
+        for a, target, d, inf in zip(self.agents, finals, decisions, info):
+            final_heading = compute_allowable_heading(a.location, target, a.heading, d[3], VELOCITY, YAW_RATE)
+            c0 = get_cell_position_from_coords(a.location, self.env.gt_info)
+            c1 = get_cell_position_from_coords(target, self.env.gt_info)
+            cells = np.round(np.linspace(c0, c1, NUM_SIM_STEPS + 1)[1:]).astype(int)
+            cells_path.append(cells)
+            headings_path.append(smooth_heading_change(a.heading, final_heading, NUM_SIM_STEPS))
+            inf['final_heading'] = final_heading
+            inf['novel_relevance'] = 0.0
+            inf['novel_cells'] = 0
+        for l in range(NUM_SIM_STEPS):
+            for q, a in enumerate(self.agents):
+                packet = self.env.sense_cell(cells_path[q][l], headings_path[q][l], step)
+                novel = self.env._mark_team(packet)
+                a.observe(packet)
+                free_novel = novel & (packet.occ == FREE)
+                info[q]['novel_cells'] += int(free_novel.sum())
+                if free_novel.any():
+                    info[q]['novel_relevance'] += float(relevance_of_room_types(packet.room[free_novel].astype(int), targets).sum())
+            if self.record and (self.record_substeps or l == NUM_SIM_STEPS - 1):
+                self.frames.append(self.render(step, [cp[l] for cp in cells_path], [hp[l] for hp in headings_path]))
+        for a, target, inf in zip(self.agents, finals, info):
+            # MARVEL individual terms, evaluated on the robot's own graph before it is refreshed
+            node = a.nm.find(target)
+            utility_reward = 0.0
+            if node is not None and node.observable_frontiers:
+                f = np.array(list(node.observable_frontiers))
+                ang = np.degrees(np.arctan2(f[:, 1] - node.coords[1], f[:, 0] - node.coords[0]) % (2 * np.pi))
+                diff = (ang - inf['final_heading'] + 180) % 360 - 180
+                utility_reward = np.sum(np.abs(diff) <= self.fov / 2) / ((2 * self.sensor_range * 3.14 // FRONTIER_CELL_SIZE) / (360 / self.fov))
+            travel_angle = np.degrees(np.arctan2(target[1] - a.location[1], target[0] - a.location[0]) % (2 * np.pi))
+            inf['explore_reward'] = float(utility_reward + np.cos(np.radians(inf['final_heading'] - travel_angle)))
+            a.move_to(target, inf['final_heading'])
+        return info
+
+    # --------------------------------------------------------------------------------- main loop
+    def run(self):
+        env = self.env
+        transitions = [[] for _ in self.agents]
+        obs_aux = self.map_round_and_observe(0)
+        first_seen_step = 0 if env.seen_targets else None
+        reach_dist = None
+        step = 0
+        while True:
+            gt_obs = None
+            if self.collect:
+                gt_obs = [build_privileged_observation(a, o, x, env, self.true_locations()) for a, (o, x) in zip(self.agents, obs_aux)]
+            decisions = [self.planner.act(a, o, x) for a, (o, x) in zip(self.agents, obs_aux)]
+            finals = self.intent_round(step, decisions)
+
+            seen_before = set(env.seen_targets)
+            known_targets = [t for t in env.remaining_targets if t in seen_before]
+            d_before = [env.distance_to_goal(a.location, known_targets) if known_targets else 0.0 for a in self.agents]
+            cur_locs = self.true_locations()
+            info = self.execute(step, finals, decisions)
+            newly_seen, newly_reached = env.update_task(self.true_locations(), self.success_mode)
+            for t in newly_reached:
+                for a in self.agents:
+                    if self.success_mode == 'see' or coords_key(a.location) in env.goal_keys[t]:
+                        a.reached.add(t)
+                        if reach_dist is None:
+                            reach_dist = a.travel_dist
+            if newly_seen and first_seen_step is None:
+                first_seen_step = step + 1
+            step += 1
+            done = env.done
+            timeout = step >= self.max_steps
+
+            # rewards
+            team = (R_STEP + W_EXPLORE * env.team_frontier_reward()
+                    + W_SEMANTIC_TEAM * sum(inf['novel_relevance'] for inf in info) / self.sem_norm
+                    + R_TARGET_SEEN * len(newly_seen) + R_TARGET_REACHED * len(newly_reached))
+            rewards = []
+            for a, inf, db in zip(self.agents, info, d_before):
+                progress = 0.0
+                if known_targets:
+                    da = env.distance_to_goal(a.location, known_targets)
+                    if np.isfinite(da) and np.isfinite(db):
+                        progress = (db - da) / NODE_RESOLUTION
+                r = (W_EXPLORE * inf['explore_reward'] + W_SEMANTIC_IND * inf['novel_relevance'] / self.sem_norm
+                     + W_PROGRESS * progress + team)
+                rewards.append(float(r))
+
+            if not (done or timeout) or self.collect:
+                next_obs_aux = self.map_round_and_observe(step)
+            if self.collect:
+                for i, a in enumerate(self.agents):
+                    transitions[i].append({
+                        'obs': compress_obs(obs_aux[i][0]), 'gt': compress_obs(gt_obs[i]),
+                        'action': int(decisions[i][0]), 'reward': rewards[i], 'done': int(done),
+                        'agent_idx': agent_indices_in_own_graph(a, cur_locs),
+                        'agent_next_idx': agent_indices_in_own_graph(a, finals),
+                    })
+            if done or timeout:
+                break
+            obs_aux = next_obs_aux
+
+        data = []
+        if self.collect:
+            data = self._finalize_transitions(transitions, next_obs_aux)
+        else:
+            self._flush_messages(step)
+        self._compute_metrics(step, first_seen_step, reach_dist)
+        if self.record and self.frames:
+            from semantic_marl.utils import make_gif
+            last_cells = [get_cell_position_from_coords(a.location, env.gt_info) for a in self.agents]
+            final = self.render(step, last_cells, [a.heading for a in self.agents])
+            self.frames += [final] * 4  # hold the final state for a moment
+            tag = 'success' if env.done else 'fail'
+            self.metrics['gif'] = make_gif(self.gif_dir, f'{self.episode_id}_{env.map_name}_{self.planner.name}_{tag}', self.frames)
+        return self.metrics, data
+
+    def _flush_messages(self, step):
+        """Deliver the last observations so that end-of-episode map metrics are meaningful."""
+        positions = self.true_locations()
+        for a in self.agents:
+            self.comm.broadcast(a.make_map_message(step), positions)
+        for a in self.agents:
+            a.receive_map_messages(self.comm.receive(a.id, step, 'map'))
+
+    def _finalize_transitions(self, transitions, final_obs_aux):
+        """Link every transition to the next one (next_obs, next indices). The last next state uses
+        the final observation and the actions the policy would take there (not executed)."""
+        final_gt = [compress_obs(build_privileged_observation(a, o, x, self.env, self.true_locations()))
+                    for a, (o, x) in zip(self.agents, final_obs_aux)]
+        final_dec = [self.planner.act(a, o, x) for a, (o, x) in zip(self.agents, final_obs_aux)]
+        final_locs = self.true_locations()
+        final_targets = [d[2] for d in final_dec]
+        out = []
+        for i, a in enumerate(self.agents):
+            tr = transitions[i]
+            final_obs = compress_obs(final_obs_aux[i][0])
+            for t, x in enumerate(tr):
+                if t + 1 < len(tr):
+                    nxt = tr[t + 1]
+                    x['next_obs'], x['next_gt'] = nxt['obs'], nxt['gt']
+                    x['next_agent_idx'], x['next_agent_next_idx'] = nxt['agent_idx'], nxt['agent_next_idx']
+                else:
+                    x['next_obs'], x['next_gt'] = final_obs, final_gt[i]
+                    x['next_agent_idx'] = agent_indices_in_own_graph(a, final_locs)
+                    x['next_agent_next_idx'] = agent_indices_in_own_graph(a, final_targets)
+                out.append(x)
+        return out
+
+    def _compute_metrics(self, steps, first_seen_step, reach_dist):
+        env = self.env
+        success = env.done
+        l_opt = env.optimal_distance()
+        makespan = max(a.travel_dist for a in self.agents)
+        if reach_dist is None:
+            reach_dist = makespan
+        spl = float(success) * l_opt / max(l_opt, reach_dist, 1e-6)
+        team_known = env.team_occ != UNKNOWN
+        divergence = np.mean([np.sum(team_known & (a.belief.occ == UNKNOWN)) / max(np.sum(team_known), 1) for a in self.agents])
+        self.metrics = {
+            'success': float(success), 'steps': steps, 'makespan_dist': makespan,
+            'total_dist': float(sum(a.travel_dist for a in self.agents)), 'reach_dist': reach_dist,
+            'optimal_dist': l_opt, 'spl': spl,
+            'first_seen_step': first_seen_step if first_seen_step is not None else np.nan,
+            'explored_rate': env.explored_rate(), 'belief_divergence': float(divergence),
+            'cells_sent': self.comm.stats['cells_sent'], 'messages_sent': self.comm.stats['messages_sent'],
+            'map': env.map_name, 'targets': list(env.targets),
+        }
+
+    def render(self, step, cells, headings):
+        from semantic_marl.plotting import render_frame
+        return render_frame(self, step, cells, headings)

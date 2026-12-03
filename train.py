@@ -1,0 +1,281 @@
+"""
+Training: SAC (discrete) with centralized training and decentralized execution, as in MARVEL.
+
+* Actor: one PolicyNet shared by all robots. At execution every robot runs its own copy on its own
+  observation (built from its local map + messages).
+* Critic: QNet with a privileged ground-truth graph (TRAIN_ALGO 2/3) and an attention decoder over
+  the other robots' actions (TRAIN_ALGO 1/3, MAAC-style credit assignment). Only used in training.
+
+Rollouts are collected by Ray workers (or in-process with --workers 0, handy for debugging and
+for Windows). Usage:
+
+    python train.py                       # full training with the values in config.py
+    python train.py --workers 4           # fewer parallel workers
+    python train.py --smoke               # 2-3 minute end-to-end check on CPU
+"""
+import argparse
+import os
+import random
+import time
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.optim as optim
+
+import config as C
+from semantic_marl.agent import NODE_INPUT_DIM
+from semantic_marl.buffer import ReplayBuffer
+from semantic_marl.model import PolicyNet, QNet
+from semantic_marl.planners import PolicyPlanner
+from semantic_marl.rollout import Episode
+
+METRICS = ['success', 'spl', 'steps', 'makespan_dist', 'explored_rate', 'first_seen_step']
+
+
+def parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument('--workers', type=int, default=C.NUM_META_AGENT, help='0 = no Ray, run episodes in-process')
+    p.add_argument('--episodes', type=int, default=1_000_000, help='stop after this many episodes')
+    p.add_argument('--run-name', default=C.RUN_NAME)
+    p.add_argument('--n-agents', type=int, default=C.N_AGENTS)
+    p.add_argument('--fov', type=float, default=C.FOV)
+    p.add_argument('--sensor-range', type=float, default=C.SENSOR_RANGE)
+    p.add_argument('--targets', type=int, default=C.TARGETS_PER_EPISODE)
+    p.add_argument('--comm-range', type=float, default=C.COMM_RANGE)
+    p.add_argument('--comm-drop', type=float, default=C.COMM_DROP_PROB)
+    p.add_argument('--comm-delay', type=int, default=C.COMM_DELAY)
+    p.add_argument('--batch-size', type=int, default=C.BATCH_SIZE)
+    p.add_argument('--min-buffer', type=int, default=C.MINIMUM_BUFFER_SIZE)
+    p.add_argument('--replay-size', type=int, default=C.REPLAY_SIZE)
+    p.add_argument('--lr', type=float, default=C.LR)
+    p.add_argument('--max-steps', type=int, default=C.MAX_EPISODE_STEP)
+    p.add_argument('--resume', action='store_true', default=C.LOAD_MODEL)
+    p.add_argument('--cpu', action='store_true', help='force the learner on CPU')
+    p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--smoke', action='store_true', help='tiny end-to-end run to check the pipeline')
+    args = p.parse_args()
+    if args.smoke:
+        args.workers = min(args.workers, 2)
+        args.episodes = 6
+        args.batch_size = 16
+        args.min_buffer = 32
+        args.max_steps = 12
+        args.run_name = 'smoke'
+    return args
+
+
+def episode_kwargs(args):
+    return dict(n_agents=args.n_agents, fov=args.fov, sensor_range=args.sensor_range, n_targets=args.targets,
+                comm_range=args.comm_range, comm_drop=args.comm_drop, comm_delay=args.comm_delay,
+                max_steps=args.max_steps)
+
+
+def map_list(directory):
+    return sorted(os.path.join(directory, f) for f in os.listdir(directory) if f.endswith('.png'))
+
+
+class Runner:
+    """Collects one episode with the current policy weights."""
+
+    def __init__(self, worker_id, kwargs, maps, gif_dir, device='cpu'):
+        self.worker_id = worker_id
+        self.kwargs = kwargs
+        self.maps = maps
+        self.gif_dir = gif_dir
+        self.device = torch.device(device)
+        self.net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN).to(self.device)
+        self.net.eval()
+
+    def job(self, weights, episode_number):
+        self.net.load_state_dict(weights)
+        record = episode_number % C.SAVE_GIF_INTERVAL == 0
+        map_path = self.maps[episode_number % len(self.maps)]
+        episode = Episode(map_path, PolicyPlanner(self.net, greedy=False), seed=episode_number, collect=True,
+                          record=record, gif_dir=self.gif_dir, device=self.device, episode_id=episode_number, **self.kwargs)
+        metrics, data = episode.run()
+        return data, metrics, {'id': self.worker_id, 'episode': episode_number}
+
+
+def main():
+    args = parse_args()
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    model_dir = f'runs/{args.run_name}/model'
+    log_dir = f'runs/{args.run_name}/tb'
+    gif_dir = f'runs/{args.run_name}/gifs'
+    for d in (model_dir, log_dir, gif_dir):
+        os.makedirs(d, exist_ok=True)
+
+    device = torch.device('cuda' if (C.USE_GPU_GLOBAL and torch.cuda.is_available() and not args.cpu) else 'cpu')
+    print(f'Learner on {device}. Node features: {NODE_INPUT_DIM}. Agents: {args.n_agents}.')
+
+    use_gt = C.TRAIN_ALGO in (2, 3)
+    use_agents = C.TRAIN_ALGO in (1, 3)
+    policy = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN).to(device)
+    q1 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
+    q2 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
+    q1_target = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
+    q2_target = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
+    log_alpha = torch.tensor([-2.0], device=device, requires_grad=True)
+    policy_opt = optim.Adam(policy.parameters(), lr=args.lr)
+    q1_opt = optim.Adam(q1.parameters(), lr=args.lr)
+    q2_opt = optim.Adam(q2.parameters(), lr=args.lr)
+    alpha_opt = optim.Adam([log_alpha], lr=C.ALPHA_LR)
+    entropy_target = C.TARGET_ENTROPY_SCALE * (-np.log(1 / C.K_SIZE))
+
+    episode = 0
+    if args.resume and os.path.exists(f'{model_dir}/checkpoint.pth'):
+        ckpt = torch.load(f'{model_dir}/checkpoint.pth', map_location=device)
+        policy.load_state_dict(ckpt['policy_model'])
+        q1.load_state_dict(ckpt['q_net1_model'])
+        q2.load_state_dict(ckpt['q_net2_model'])
+        with torch.no_grad():
+            log_alpha.copy_(ckpt['log_alpha'].to(device))
+        policy_opt.load_state_dict(ckpt['policy_optimizer'])
+        q1_opt.load_state_dict(ckpt['q_net1_optimizer'])
+        q2_opt.load_state_dict(ckpt['q_net2_optimizer'])
+        alpha_opt.load_state_dict(ckpt['log_alpha_optimizer'])
+        episode = ckpt['episode']
+        print(f'Resumed from episode {episode}')
+    q1_target.load_state_dict(q1.state_dict())
+    q2_target.load_state_dict(q2.state_dict())
+    q1_target.eval()
+    q2_target.eval()
+
+    from torch.utils.tensorboard import SummaryWriter
+    writer = SummaryWriter(log_dir)
+    if C.USE_WANDB:
+        import wandb
+        wandb.init(project='semantic-marl', name=args.run_name, config=vars(args))
+
+    maps = map_list(C.TRAIN_MAP_DIR)
+    kwargs = episode_kwargs(args)
+    cpu_weights = lambda: {k: v.detach().cpu() for k, v in policy.state_dict().items()}
+
+    # ------------------------------------------------------------------ rollout workers
+    if args.workers > 0:
+        import ray
+        ray.init(ignore_reinit_error=True)
+        RemoteRunner = ray.remote(num_cpus=1)(Runner)
+        runners = [RemoteRunner.remote(i, kwargs, maps, gif_dir) for i in range(args.workers)]
+        weights_ref = ray.put(cpu_weights())
+        jobs = []
+        for r in runners:
+            episode += 1
+            jobs.append(r.job.remote(weights_ref, episode))
+
+        def next_results():
+            nonlocal jobs, episode
+            done_ids, jobs = ray.wait(jobs)
+            out = ray.get(done_ids)
+            for _, _, info in out:
+                episode += 1
+                jobs.append(runners[info['id']].job.remote(weights_ref, episode))
+            return out
+    else:
+        local = Runner(0, kwargs, maps, gif_dir)
+
+        def next_results():
+            nonlocal episode
+            episode += 1
+            return [local.job(cpu_weights(), episode)]
+
+    buffer = ReplayBuffer(args.replay_size)
+    perf = {k: [] for k in METRICS}
+    train_log = []
+    updates = 0
+    t_start = time.time()
+    episodes_done = 0
+    try:
+        while episodes_done < args.episodes:
+            results = next_results()
+            for data, metrics, info in results:
+                buffer.extend(data)
+                episodes_done += 1
+                for k in METRICS:
+                    perf[k].append(metrics[k])
+                print(f"ep {info['episode']:6d} | worker {info['id']} | success {metrics['success']:.0f} | steps {metrics['steps']:3d}"
+                      f" | buffer {len(buffer)} | {time.time() - t_start:7.0f}s")
+
+            if len(buffer) >= args.min_buffer:
+                for _ in range(C.UPDATES_PER_EPISODE):
+                    obs, next_obs, state, next_state, action, reward, done = buffer.sample(args.batch_size, device, use_gt, use_agents)
+
+                    with torch.no_grad():
+                        q_values = torch.min(q1(*state), q2(*state))
+                    logp = policy(*obs)
+                    alpha = log_alpha.exp().detach()
+                    policy_loss = torch.sum(logp.exp().unsqueeze(2) * (alpha * logp.unsqueeze(2) - q_values), dim=1).mean()
+                    policy_opt.zero_grad()
+                    policy_loss.backward()
+                    policy_grad = torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=100)
+                    policy_opt.step()
+
+                    with torch.no_grad():
+                        next_logp = policy(*next_obs)
+                        next_q = torch.min(q1_target(*next_state), q2_target(*next_state))
+                        value_next = torch.sum(next_logp.unsqueeze(2).exp() * (next_q - log_alpha.exp() * next_logp.unsqueeze(2)), dim=1).unsqueeze(1)
+                        target_q = reward + C.GAMMA * (1 - done) * value_next
+
+                    mse = nn.MSELoss()
+                    q1_loss = mse(torch.gather(q1(*state), 1, action), target_q)
+                    q1_opt.zero_grad()
+                    q1_loss.backward()
+                    q_grad = torch.nn.utils.clip_grad_norm_(q1.parameters(), max_norm=20000)
+                    q1_opt.step()
+                    q2_loss = mse(torch.gather(q2(*state), 1, action), target_q)
+                    q2_opt.zero_grad()
+                    q2_loss.backward()
+                    torch.nn.utils.clip_grad_norm_(q2.parameters(), max_norm=20000)
+                    q2_opt.step()
+
+                    entropy = (logp.detach() * logp.detach().exp()).sum(dim=-1)
+                    alpha_loss = -(log_alpha * (entropy + entropy_target)).mean()
+                    alpha_opt.zero_grad()
+                    alpha_loss.backward()
+                    alpha_opt.step()
+
+                    updates += 1
+                    if updates % C.TARGET_UPDATE_INTERVAL == 0:
+                        q1_target.load_state_dict(q1.state_dict())
+                        q2_target.load_state_dict(q2.state_dict())
+
+                train_log.append([reward.mean().item(), value_next.mean().item(), policy_loss.item(), q1_loss.item(),
+                                  -entropy.mean().item(), policy_grad.item(), q_grad.item(), log_alpha.item(), alpha_loss.item()])
+                if args.workers > 0:
+                    weights_ref = ray.put(cpu_weights())
+
+            if len(train_log) >= C.SUMMARY_WINDOW or (args.smoke and train_log):
+                names = ['Losses/Reward', 'Losses/Value', 'Losses/Policy', 'Losses/Q1', 'Losses/Entropy', 'Losses/PolicyGrad',
+                         'Losses/QGrad', 'Losses/LogAlpha', 'Losses/AlphaLoss']
+                for name, value in zip(names, np.nanmean(np.array(train_log), axis=0)):
+                    writer.add_scalar(name, value, episode)
+                for k in METRICS:
+                    vals = np.array(perf[k], dtype=float)
+                    if np.any(np.isfinite(vals)):
+                        writer.add_scalar(f'Perf/{k}', float(np.nanmean(vals)), episode)
+                if args.smoke:
+                    print('  losses:', {n.split('/')[1]: round(float(v), 4) for n, v in zip(names, np.nanmean(np.array(train_log), axis=0))})
+                train_log = []
+                perf = {k: [] for k in METRICS}
+
+            if episodes_done % C.SAVE_INTERVAL == 0 or episodes_done >= args.episodes:
+                ckpt = {'policy_model': policy.state_dict(), 'q_net1_model': q1.state_dict(), 'q_net2_model': q2.state_dict(),
+                        'log_alpha': log_alpha.detach().cpu(), 'policy_optimizer': policy_opt.state_dict(),
+                        'q_net1_optimizer': q1_opt.state_dict(), 'q_net2_optimizer': q2_opt.state_dict(),
+                        'log_alpha_optimizer': alpha_opt.state_dict(), 'episode': episode, 'node_input_dim': NODE_INPUT_DIM}
+                torch.save(ckpt, f'{model_dir}/checkpoint.pth')
+                print(f'saved checkpoint at episode {episode} ({updates} updates)')
+    except KeyboardInterrupt:
+        print('Interrupted')
+    finally:
+        if args.workers > 0:
+            import ray
+            ray.shutdown()
+        writer.close()
+
+
+if __name__ == '__main__':
+    main()

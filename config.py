@@ -1,0 +1,115 @@
+"""
+Global configuration for Semantic Cooperative Object Navigation (built on MARVEL).
+
+Geometric constants (cell size, node resolution, ...) are kept identical to MARVEL so that
+their maps, graph construction and network architecture can be reused without changes.
+Everything that is new in this project (semantics, task, communication, rewards) is grouped
+in its own section below.
+
+Values that you may want to change from the command line (number of agents, FoV, sensor range,
+communication model, ...) are also accepted as arguments by `train.py` and `evaluate.py`.
+"""
+
+# --------------------------------------------------------------------------------------
+# Paths
+# --------------------------------------------------------------------------------------
+RUN_NAME = 'sem_marl'
+TRAIN_MAP_DIR = 'maps/train'
+TEST_MAP_DIR = 'maps/test'
+MODEL_DIR = f'runs/{RUN_NAME}/model'
+LOG_DIR = f'runs/{RUN_NAME}/tb'
+GIF_DIR = f'runs/{RUN_NAME}/gifs'
+
+# --------------------------------------------------------------------------------------
+# Map representation (same as MARVEL)
+# --------------------------------------------------------------------------------------
+FREE = 255
+OCCUPIED = 1
+UNKNOWN = 127
+
+CELL_SIZE = 0.4  # meters per cell
+NODE_RESOLUTION = 4.0  # meters between graph nodes
+FRONTIER_CELL_SIZE = 2 * CELL_SIZE
+
+# --------------------------------------------------------------------------------------
+# Team, motion and sensor (same defaults as MARVEL)
+# --------------------------------------------------------------------------------------
+N_AGENTS = 4
+FOV = 120  # degrees
+SENSOR_RANGE = 10  # meters
+UTILITY_RANGE_FACTOR = 0.9  # utility range = factor * sensor range
+MIN_UTILITY = 1
+VELOCITY = 1.0  # m/s
+YAW_RATE = 35  # deg/s
+NUM_SIM_STEPS = 6  # sensing sub-steps while moving between two graph nodes
+NUM_ANGLES_BIN = 36
+NUM_HEADING_CANDIDATES = 3
+SENSOR_ANGLE_INC = 0.5  # degrees between two rays of the raycaster
+
+
+def updating_map_size(sensor_range):
+    """Side (m) of the local window used to update the graph around a robot."""
+    return 4 * sensor_range + 4 * NODE_RESOLUTION
+
+
+# --------------------------------------------------------------------------------------
+# Graph / network sizes (same as MARVEL)
+# --------------------------------------------------------------------------------------
+NUM_NODE_NEIGHBORS = 5  # 5x5 neighbourhood on the node lattice
+K_SIZE = NUM_NODE_NEIGHBORS ** 2
+NODE_PADDING_SIZE = 640  # upper bound on the number of nodes (25 x 25 lattice on 100 m maps)
+EMBEDDING_DIM = 128
+
+# --------------------------------------------------------------------------------------
+# Semantic task (NEW)
+# --------------------------------------------------------------------------------------
+TARGETS_PER_EPISODE = 1  # how many object categories the team has to find
+SUCCESS_MODE = 'reach'  # 'reach': a robot must stand on a node close to the target, 'see': observing it is enough
+SUCCESS_DISTANCE = 4.0  # meters, a node is a goal node if it is this close to a target cell with line of sight
+MAX_EPISODE_STEP = 128
+ROOM_OPENING_SIZE = 20  # cells, kernel of the morphological opening used to split rooms from corridors
+OBJECT_SIZE_RANGE = (2, 3)  # object footprint side in cells (0.8 m to 1.2 m)
+
+# Observation ablation switches (keep the network input size constant, they only zero features)
+USE_ROOM_FEATURES = True  # one-hot room type of every node
+USE_PRIOR_FEATURES = True  # room/target co-occurrence prior (relevance and semantic utility)
+
+# --------------------------------------------------------------------------------------
+# Communication model (NEW). Defaults = ideal channel, as asked for the first phase.
+# --------------------------------------------------------------------------------------
+COMM_RANGE = None  # meters, None = unlimited
+COMM_DROP_PROB = 0.0  # probability that a single message is lost
+COMM_DELAY = 0  # delivery delay in decision steps
+
+# --------------------------------------------------------------------------------------
+# Reward (NEW). The MARVEL exploration terms are kept but down-weighted.
+# --------------------------------------------------------------------------------------
+R_STEP = -0.5  # team, every decision step (pushes for short episodes)
+W_EXPLORE = 0.5  # weight of MARVEL's frontier / heading rewards
+W_SEMANTIC_IND = 1.0  # individual, relevance-weighted novel area seen by this robot
+W_SEMANTIC_TEAM = 0.5  # team, relevance-weighted novel area seen by the whole team
+R_TARGET_SEEN = 5.0  # team, first time a remaining target enters the team knowledge
+R_TARGET_REACHED = 20.0  # team, a target is reached (episode ends when all are reached)
+W_PROGRESS = 0.5  # individual, graph distance reduction towards a known target (per node spacing, 4 m)
+
+# --------------------------------------------------------------------------------------
+# Training (SAC with centralized privileged critic, as MARVEL)
+# --------------------------------------------------------------------------------------
+TRAIN_ALGO = 3  # 0: SAC, 1: SAC + attentive critic (MAAC), 2: privileged GT critic, 3: both (MARVEL default)
+NUM_META_AGENT = 8  # parallel rollout workers (set to #cores - 2 on your machine)
+USE_GPU = False  # rollout workers on GPU
+USE_GPU_GLOBAL = True  # learner on GPU
+LR = 1e-5
+ALPHA_LR = 1e-4
+GAMMA = 0.99
+BATCH_SIZE = 256
+REPLAY_SIZE = 10000
+MINIMUM_BUFFER_SIZE = 2000
+UPDATES_PER_EPISODE = 4
+TARGET_UPDATE_INTERVAL = 64
+TARGET_ENTROPY_SCALE = 0.05
+SUMMARY_WINDOW = 32
+SAVE_INTERVAL = 32  # episodes
+SAVE_GIF_INTERVAL = 1000  # episodes
+LOAD_MODEL = False
+USE_WANDB = False

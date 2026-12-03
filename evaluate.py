@@ -1,0 +1,129 @@
+"""
+Evaluate the learned policy and/or the heuristic baselines on the test maps.
+
+Every planner sees exactly the same episodes: the seed of an episode is the index of its map, and
+the seed fixes room types, objects, start poses and targets.
+
+Examples:
+    python evaluate.py --planners nearest semantic --n-maps 100
+    python evaluate.py --planners policy semantic --checkpoint runs/sem_marl/model/checkpoint.pth
+    python evaluate.py --planners semantic --n-agents 2 4 8 --comm-drop 0.3 --gifs 3
+"""
+import argparse
+import csv
+import os
+import time
+from multiprocessing import Pool
+
+import numpy as np
+
+import config as C
+
+COLUMNS = ['planner', 'n_agents', 'fov', 'sensor_range', 'comm_drop', 'comm_delay', 'comm_range', 'map', 'success', 'spl',
+           'steps', 'makespan_dist', 'total_dist', 'reach_dist', 'optimal_dist', 'first_seen_step', 'explored_rate',
+           'belief_divergence', 'cells_sent', 'messages_sent', 'targets']
+
+
+def parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument('--planners', nargs='+', default=['nearest', 'semantic'], choices=['policy', 'nearest', 'semantic'])
+    p.add_argument('--checkpoint', default=f'{C.MODEL_DIR}/checkpoint.pth')
+    p.add_argument('--map-dir', default=C.TEST_MAP_DIR)
+    p.add_argument('--n-maps', type=int, default=100)
+    p.add_argument('--n-agents', type=int, nargs='+', default=[C.N_AGENTS])
+    p.add_argument('--fov', type=float, default=C.FOV)
+    p.add_argument('--sensor-range', type=float, default=C.SENSOR_RANGE)
+    p.add_argument('--targets', type=int, default=C.TARGETS_PER_EPISODE)
+    p.add_argument('--comm-range', type=float, default=C.COMM_RANGE)
+    p.add_argument('--comm-drop', type=float, default=C.COMM_DROP_PROB)
+    p.add_argument('--comm-delay', type=int, default=C.COMM_DELAY)
+    p.add_argument('--success-mode', default=C.SUCCESS_MODE, choices=['reach', 'see'])
+    p.add_argument('--max-steps', type=int, default=C.MAX_EPISODE_STEP)
+    p.add_argument('--stochastic', action='store_true', help='sample policy actions instead of argmax')
+    p.add_argument('--gifs', type=int, default=0, help='save a GIF for the first N episodes of each setting')
+    p.add_argument('--gif-dir', default='results/gifs')
+    p.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    p.add_argument('--out', default='results/eval.csv')
+    return p.parse_args()
+
+
+_NET_CACHE = {}
+
+
+def _load_policy(path):
+    if path not in _NET_CACHE:
+        import torch
+        from semantic_marl.agent import NODE_INPUT_DIM
+        from semantic_marl.model import PolicyNet
+        torch.set_num_threads(1)
+        net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN)
+        ckpt = torch.load(path, map_location='cpu')
+        net.load_state_dict(ckpt['policy_model'])
+        net.eval()
+        _NET_CACHE[path] = net
+    return _NET_CACHE[path]
+
+
+def run_one(job):
+    from semantic_marl.planners import make_planner
+    from semantic_marl.rollout import Episode
+    planner_name, map_path, seed, n_agents, a, record = job
+    net = _load_policy(a['checkpoint']) if planner_name == 'policy' else None
+    planner = make_planner(planner_name, policy_net=net, greedy=not a['stochastic'], rng=np.random.default_rng(seed))
+    ep = Episode(map_path, planner, n_agents=n_agents, fov=a['fov'], sensor_range=a['sensor_range'], n_targets=a['targets'],
+                 comm_range=a['comm_range'], comm_drop=a['comm_drop'], comm_delay=a['comm_delay'],
+                 success_mode=a['success_mode'], max_steps=a['max_steps'], seed=seed, record=record,
+                 gif_dir=a['gif_dir'], episode_id=seed)
+    metrics, _ = ep.run()
+    metrics.update({'planner': planner_name, 'n_agents': n_agents, 'fov': a['fov'], 'sensor_range': a['sensor_range'],
+                    'comm_drop': a['comm_drop'], 'comm_delay': a['comm_delay'], 'comm_range': a['comm_range']})
+    return metrics
+
+
+def summarize(rows):
+    groups = {}
+    for r in rows:
+        groups.setdefault((r['planner'], r['n_agents']), []).append(r)
+    lines = ['| planner | robots | episodes | success | SPL | steps | makespan (m) | first seen (step) | explored |',
+             '|---|---|---|---|---|---|---|---|---|']
+    for (planner, n), rs in sorted(groups.items(), key=lambda x: (x[0][1], x[0][0])):
+        g = lambda k: np.array([r[k] for r in rs], dtype=float)
+        succ = g('success')
+        mean_std = lambda v: f'{np.nanmean(v):.1f} ± {np.nanstd(v):.1f}'
+        lines.append(f"| {planner} | {n} | {len(rs)} | {succ.mean():.2f} | {np.mean(g('spl')):.3f} | {mean_std(g('steps'))} | "
+                     f"{mean_std(g('makespan_dist'))} | {mean_std(g('first_seen_step'))} | {np.mean(g('explored_rate')):.2f} |")
+    return '\n'.join(lines)
+
+
+def main():
+    args = parse_args()
+    maps = sorted((os.path.join(args.map_dir, f) for f in os.listdir(args.map_dir) if f.endswith('.png')),
+                  key=lambda f: int(os.path.splitext(os.path.basename(f))[0]) if os.path.basename(f)[:-4].isdigit() else f)
+    maps = maps[:args.n_maps]
+    a = vars(args)
+    jobs = []
+    for n_agents in args.n_agents:
+        for planner in args.planners:
+            for i, m in enumerate(maps):
+                jobs.append((planner, m, i + 1, n_agents, a, i < args.gifs))
+    t = time.time()
+    if args.workers > 1:
+        with Pool(args.workers) as pool:
+            rows = pool.map(run_one, jobs, chunksize=1)
+    else:
+        rows = [run_one(j) for j in jobs]
+    os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
+    with open(args.out, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction='ignore')
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+    table = summarize(rows)
+    print(table)
+    print(f'\n{len(rows)} episodes in {time.time() - t:.0f}s, per-episode results in {args.out}')
+    with open(os.path.splitext(args.out)[0] + '_summary.md', 'w') as f:
+        f.write(table + '\n')
+
+
+if __name__ == '__main__':
+    main()

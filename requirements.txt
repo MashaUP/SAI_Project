@@ -1,0 +1,16 @@
+# Core (tested with Python 3.11 and 3.13)
+numpy>=1.26
+scipy>=1.11
+scikit-image>=0.22
+matplotlib>=3.8
+imageio>=2.31
+tensorboard>=2.15
+ray>=2.40          # parallel rollouts (optional: use `python train.py --workers 0` without it)
+pytest>=7          # unit tests
+
+# PyTorch: install it FIRST and separately, picking the CUDA build for your GPU.
+# RTX 50xx (Blackwell, sm_120, e.g. RTX 5070) needs torch >= 2.7 built with CUDA >= 12.8:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+# CPU only:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.7

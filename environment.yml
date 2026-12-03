@@ -1,0 +1,18 @@
+name: semmarl
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      # CUDA 12.8 build of PyTorch: required for RTX 50xx (sm_120) GPUs
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch>=2.7
+      - numpy>=1.26
+      - scipy>=1.11
+      - scikit-image>=0.22
+      - matplotlib>=3.8
+      - imageio>=2.31
+      - tensorboard>=2.15
+      - ray>=2.40
+      - pytest>=7
