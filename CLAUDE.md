@@ -62,7 +62,10 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 2. **Feature layout.** Node features are addressed through `COL` in `agent.py`. Changing
    `NODE_INPUT_DIM` or the column order makes old checkpoints unusable. `privileged.py` reuses the
    same columns plus one final "explored" flag. If you add a feature, update `COL`,
-   `NODE_INPUT_DIM`, `privileged.py`, the README feature table and the tests.
+   `NODE_INPUT_DIM`, `privileged.py`, the README feature table and the tests. The ablation flags
+   (`USE_PRIOR_FEATURES`, `USE_ROOM_FEATURES`) zero columns without changing the size, so they are
+   saved in the checkpoint and `check_feature_flags` refuses a mismatch; a new flag of that kind goes
+   in `feature_flags` too.
 3. **Node order.** In the critic observation the robot's own graph nodes come first, in the same
    order as in the policy observation, so current node, neighbours and other robots' indices are
    valid for both networks. Keep it that way.
@@ -71,7 +74,9 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
    and every team size, otherwise comparisons are not fair.
 5. **Deterministic, order-independent rules.** Any rule that several robots evaluate on their own
    (conflict resolution, claims) must break ties with something global (coordinates, ids), never
-   with the local node order: local graphs are built in different orders.
+   with the local node order: local graphs are built in different orders. A robot that loses a
+   conflict moves to a free graph neighbour of its own node (`rollout.alternative_node`), never to
+   an arbitrary node: anything else can cross a wall or leave it standing still.
 6. **Mask conventions (MARVEL).** `edge_mask`: 0 = edge, 1 = no edge. Padding masks: 1 = padded.
    The current node is masked in the action space (robots always move).
 7. **MARVEL parity.** `CELL_SIZE`, `NODE_RESOLUTION`, `FRONTIER_CELL_SIZE`, `NUM_ANGLES_BIN`,
@@ -86,6 +91,11 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   and `evaluate.py`.
 - Run `python -m pytest -q tests` before committing. For behaviour changes also run a small
   `evaluate.py` comparison and look at a GIF (`--gifs 2`): the simulator is easy to break silently.
+- After a change that alters behaviour, re-run every file in `results/` (commands in
+  `results/README.md`) and update the tables in `README.md` and `progetto.md`, or mark the rows stale.
+- `evaluate.py` uses a process pool; macOS starts workers with spawn, so a module constant patched
+  in the parent (e.g. `planners.CLAIM_RADIUS` for `no_claims`) does not reach them. Call
+  `multiprocessing.set_start_method('fork')` first, or pass the value as a parameter.
 - Do not commit `runs/` or GIFs (see `.gitignore`). Commit only small result CSVs and summaries.
 
 ## Recipes
