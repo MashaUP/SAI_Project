@@ -134,6 +134,8 @@ headings (pruned by information gain). The robot always has to move.
 | target reached | team | +20 (episode ends when every target is reached) |
 | progress towards a known target | individual | 0.5 per 4 m of ground-truth path shortened |
 
+With `USE_PRIOR_FEATURES = False` (ablation E2) the novel-area terms ignore room types: every novel free cell gets the same weight, the average relevance over room types, so the reward keeps its scale but carries no semantic prior.
+
 The ground-truth path length is only used in the reward, which is allowed under CTDE.
 
 ### Training

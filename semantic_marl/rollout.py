@@ -19,7 +19,7 @@ import numpy as np
 
 from config import (CELL_SIZE, COMM_DELAY, FRONTIER_CELL_SIZE, COMM_DROP_PROB, COMM_RANGE, FOV, FREE, GIF_DIR, MAX_EPISODE_STEP, N_AGENTS,
                     NODE_RESOLUTION, NUM_SIM_STEPS, R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SENSOR_RANGE,
-                    SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, VELOCITY, W_EXPLORE, W_PROGRESS, W_SEMANTIC_IND,
+                    SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, USE_PRIOR_FEATURES, VELOCITY, W_EXPLORE, W_PROGRESS, W_SEMANTIC_IND,
                     W_SEMANTIC_TEAM, YAW_RATE)
 from semantic_marl.agent import Agent
 from semantic_marl.buffer import compress_obs
@@ -27,7 +27,7 @@ from semantic_marl.comm import CommChannel, resolve_conflicts
 from semantic_marl.env import SemanticEnv
 from semantic_marl.motion import compute_allowable_heading, smooth_heading_change
 from semantic_marl.privileged import agent_indices_in_own_graph, build_privileged_observation
-from semantic_marl.semantics import relevance_of_room_types
+from semantic_marl.semantics import mean_relevance, relevance_of_room_types
 from semantic_marl.utils import coords_key, get_cell_position_from_coords
 
 
@@ -124,7 +124,11 @@ class Episode:
                 free_novel = novel & (packet.occ == FREE)
                 info[q]['novel_cells'] += int(free_novel.sum())
                 if free_novel.any():
-                    info[q]['novel_relevance'] += float(relevance_of_room_types(packet.room[free_novel].astype(int), targets).sum())
+                    if USE_PRIOR_FEATURES:
+                        info[q]['novel_relevance'] += float(relevance_of_room_types(packet.room[free_novel].astype(int), targets).sum())
+                    else:
+                        # no-prior ablation: plain novel area, rescaled so the reward keeps the same expected size
+                        info[q]['novel_relevance'] += float(free_novel.sum()) * mean_relevance(targets)
             if self.record and (self.record_substeps or l == NUM_SIM_STEPS - 1):
                 self.frames.append(self.render(step, [cp[l] for cp in cells_path], [hp[l] for hp in headings_path]))
         for a, target, inf in zip(self.agents, finals, info):

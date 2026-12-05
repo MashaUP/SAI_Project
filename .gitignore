@@ -7,3 +7,4 @@ results/gifs/
 .DS_Store
 .vscode/
 .idea/
+.conda/

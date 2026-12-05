@@ -19,7 +19,7 @@ See `README.md` for the full design and `progetto.md` for the project plan.
 
 ## Commands
 
-Run everything from the repository root (paths in `config.py` are relative).
+Run everything from the repository root (paths in `config.py` are relative). The conda environment lives in the repo: `conda env create -p ./.conda -f environment.yml`, then `conda activate ./.conda` (git-ignored).
 
 ```bash
 python -m pytest -q tests                      # unit tests (about 10 s)
@@ -92,7 +92,9 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 
 - **New reward term**: compute its ingredients in `Episode.execute` or `Episode.run`, add a weight
   in `config.py`, document it in the README reward table. Remember that team terms are shared by all
-  robots and individual terms drive credit assignment.
+  robots and individual terms drive credit assignment. A term that uses the room prior (`relevance_of_room_types`,
+  `OBJECT_ROOM_PRIOR`) must be neutralized when `USE_PRIOR_FEATURES = False`, otherwise ablation E2 still
+  leaks the prior through the reward (see the novel-area term in `Episode.execute`).
 - **Noisy observations (phase 2)**: perturb the packet in `SemanticEnv._packet_from_cells`
   (labels, occupancy) and replace the overwrite in `LocalBelief.fuse` with a proper fusion rule
   (log-odds occupancy, per-class counts for semantics).

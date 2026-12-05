@@ -208,3 +208,10 @@ def relevance_of_room_types(room_types, targets):
     known = room_types >= 0
     out[known] = table[room_types[known]]
     return out
+
+
+def mean_relevance(targets):
+    """Average over room types of relevance_of_room_types: a room-blind weight for novel area."""
+    if len(targets) == 0:
+        return 0.0
+    return float(OBJECT_ROOM_PRIOR[:, list(targets)].max(axis=1).mean())

@@ -100,6 +100,17 @@ def test_baseline_episode_runs(planner):
     assert metrics['belief_divergence'] == 0.0, 'ideal channel: every robot knows everything the team knows'
 
 
+def test_no_prior_reward_ignores_room_prior(monkeypatch):
+    import semantic_marl.rollout as rollout
+
+    def forbidden(*_):
+        raise AssertionError('the no-prior ablation must not weight the reward by room relevance')
+    monkeypatch.setattr(rollout, 'USE_PRIOR_FEATURES', False)
+    monkeypatch.setattr(rollout, 'relevance_of_room_types', forbidden)
+    ep = Episode(TEST_MAP, make_planner('nearest', rng=np.random.default_rng(0)), n_agents=2, seed=1, max_steps=5)
+    ep.run()
+
+
 def test_training_batch_shapes_and_losses():
     torch.manual_seed(0)
     policy = PolicyNet(NODE_INPUT_DIM, 32, 36)
