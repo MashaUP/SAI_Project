@@ -218,10 +218,10 @@ meant to run on the GPU machine.
 | semantic frontier | 2 | ideal | 1.00 | 0.523 | 22.5 ± 18.5 | 136.3 ± 113.2 | 21.7 ± 18.5 |
 | nearest frontier | 4 | ideal | 1.00 | 0.534 | 20.6 ± 16.8 | 121.7 ± 102.5 | 19.6 ± 16.9 |
 | semantic frontier | 4 | ideal | 1.00 | 0.565 | 17.6 ± 14.4 | 117.8 ± 97.0 | 16.5 ± 14.4 |
-| semantic frontier | 4 | 50% drops, 2-step delay (stale) | 1.00 | 0.515 | 20.9 ± 16.3 | 127.3 ± 99.9 | 20.0 ± 16.4 |
-| semantic frontier | 4 | 20 m range (stale) | 1.00 | 0.576 | 16.5 ± 13.5 | 110.2 ± 87.7 | 15.6 ± 13.5 |
-| nearest frontier, no claims (stale) | 4 | ideal | 1.00 | 0.519 | 23.6 ± 17.9 | 120.7 ± 93.1 | 22.5 ± 17.9 |
-| semantic frontier, no claims (stale) | 4 | ideal | 1.00 | 0.557 | 18.5 ± 16.9 | 124.1 ± 110.1 | 17.5 ± 17.1 |
+| semantic frontier | 4 | 50% drops, 2-step delay | 1.00 | 0.517 | 21.2 ± 16.9 | 130.1 ± 106.0 | 20.2 ± 17.1 |
+| semantic frontier | 4 | 20 m range | 1.00 | 0.578 | 17.4 ± 15.3 | 113.0 ± 98.7 | 16.3 ± 15.4 |
+| nearest frontier, no claims | 4 | ideal | 1.00 | 0.507 | 24.3 ± 18.6 | 126.5 ± 95.6 | 22.9 ± 18.2 |
+| semantic frontier, no claims | 4 | ideal | 1.00 | 0.554 | 21.4 ± 20.7 | 127.9 ± 121.4 | 20.4 ± 20.7 |
 
 Values are mean ± standard deviation over episodes. Since every planner runs the same 100
 episodes, differences are measured per episode (paired) and reported as mean ± standard error:
@@ -230,16 +230,15 @@ episodes, differences are measured per episode (paired) and reported as mean ± 
   and 3.0 ± 0.7 fewer with four (58%). Makespan changes less, because the semantic planner accepts longer
   moves towards promising rooms, and the SPL gain is only clear with two robots.
 - Communication matters: with 50% message drops and a 2-step delay the semantic planner needs
-  3.3 ± 0.9 more steps. A 20 m range limit made no significant difference (-1.1 ± 0.7 steps), probably
+  3.6 ± 0.9 more steps. A 20 m range limit made no significant difference (-0.3 ± 0.6 steps), probably
   because at the start the robots are close to each other and later the shared frontiers matter less.
 - The simple coordination rule (a robot avoids frontiers within 10 m of the goal claimed by a
-  lower-id teammate) is worth 3.8 ± 0.7 steps for the nearest-frontier planner, but nothing
-  significant for the semantic one (0.9 ± 1.2). This is the gap a learned decentralized policy should
-  close: deciding who goes to which promising room.
+  lower-id teammate) is worth 3.7 ± 0.8 steps for the nearest-frontier planner and 3.8 ± 1.6 for the
+  semantic one, but for the semantic planner it is not consistent: it helps in only 36% of the episodes
+  and the spread is large. A learned decentralized policy can do better by deciding who goes to which
+  promising room instead of only keeping robots apart.
 
-Rows marked *stale* (and the communication and coordination bullets above, whose numbers come from
-those rows) were measured before the conflict-resolution, SPL and team-reward fixes and have not been re-run;
-the ideal-channel rows were re-run after them.
+All rows were measured after the conflict-resolution, SPL and team-reward fixes.
 
 Per-episode results are in `results/` (CSV files and markdown summaries).
 

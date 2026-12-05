@@ -11,7 +11,7 @@ every planner. 120 deg FoV, 10 m sensor range.
 | `comm_range20.csv` | semantic frontier, 4 robots, 20 m communication range |
 | `no_claims.csv` | both baselines, 4 robots, frontier claims disabled (`CLAIM_RADIUS < 0`) |
 
-`baselines.csv` was re-run after the conflict-resolution, SPL and team-reward fixes; the three `comm_*` / `no_claims` files predate them and are stale.
+All files were re-run after the conflict-resolution, SPL and team-reward fixes.
 
 Reproduce, for example: `python evaluate.py --planners nearest semantic --n-agents 2 4 --n-maps 100 --out results/baselines.csv`.
-The `no_claims` run sets `semantic_marl.planners.CLAIM_RADIUS = -1` before calling `evaluate.main()`.
+The `no_claims` run sets `semantic_marl.planners.CLAIM_RADIUS = -1` before calling `evaluate.main()`, with `multiprocessing.set_start_method('fork')` so the worker processes keep the patch (macOS defaults to spawn).
