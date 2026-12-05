@@ -17,7 +17,6 @@ RUN_NAME = 'sem_marl'
 TRAIN_MAP_DIR = 'maps/train'
 TEST_MAP_DIR = 'maps/test'
 MODEL_DIR = f'runs/{RUN_NAME}/model'
-LOG_DIR = f'runs/{RUN_NAME}/tb'
 GIF_DIR = f'runs/{RUN_NAME}/gifs'
 
 # --------------------------------------------------------------------------------------
@@ -57,7 +56,6 @@ def updating_map_size(sensor_range):
 # --------------------------------------------------------------------------------------
 NUM_NODE_NEIGHBORS = 5  # 5x5 neighbourhood on the node lattice
 K_SIZE = NUM_NODE_NEIGHBORS ** 2
-NODE_PADDING_SIZE = 640  # upper bound on the number of nodes (25 x 25 lattice on 100 m maps)
 EMBEDDING_DIM = 128
 
 # --------------------------------------------------------------------------------------
@@ -97,7 +95,6 @@ W_PROGRESS = 0.5  # individual, graph distance reduction towards a known target 
 # --------------------------------------------------------------------------------------
 TRAIN_ALGO = 3  # 0: SAC, 1: SAC + attentive critic (MAAC), 2: privileged GT critic, 3: both (MARVEL default)
 NUM_META_AGENT = 8  # parallel rollout workers (set to #cores - 2 on your machine)
-USE_GPU = False  # rollout workers on GPU
 USE_GPU_GLOBAL = True  # learner on GPU
 LR = 1e-5
 ALPHA_LR = 1e-4

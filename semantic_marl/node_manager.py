@@ -16,18 +16,8 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from config import FREE, MIN_UTILITY, NODE_RESOLUTION, NUM_ANGLES_BIN, NUM_NODE_NEIGHBORS, UNKNOWN, UTILITY_RANGE_FACTOR
+from config import MIN_UTILITY, NODE_RESOLUTION, NUM_ANGLES_BIN, NUM_NODE_NEIGHBORS, UTILITY_RANGE_FACTOR
 from semantic_marl.utils import check_collision_batch, coords_key, get_cell_position_from_coords, get_updating_node_coords
-
-
-def frontier_mask(map_info):
-    """Boolean map of frontier cells (free with 2..7 unknown neighbours), used for fast lookups."""
-    m = map_info.map
-    unknown = np.pad((m == UNKNOWN).astype(np.int8), 1)
-    h, w = m.shape
-    n = (unknown[2:, 1:w + 1] + unknown[:h, 1:w + 1] + unknown[1:h + 1, 2:] + unknown[1:h + 1, :w]
-         + unknown[:h, 2:] + unknown[2:, :w] + unknown[2:, 2:] + unknown[:h, :w])
-    return (m == FREE) & (n > 1) & (n < 8)
 
 
 def best_angle_from_distribution(distribution, fov, num_bins=NUM_ANGLES_BIN):
@@ -49,7 +39,6 @@ class Node:
         self.frontiers_distribution = np.zeros(NUM_ANGLES_BIN)
         self.heading_visited = np.zeros(NUM_ANGLES_BIN)
         self.observable_frontiers = set()
-        self.visited = 0
         self.neighbor_matrix = -np.ones((NUM_NODE_NEIGHBORS, NUM_NODE_NEIGHBORS))
         self.neighbor_list = [self.coords]
         self.need_update_neighbor = True
@@ -131,7 +120,6 @@ class Node:
             self.need_update_neighbor = False
 
     def set_visited(self, heading):
-        self.visited = 1
         index = int(heading / 360 * NUM_ANGLES_BIN) % NUM_ANGLES_BIN
         fov_size = int((self.fov / 360) * NUM_ANGLES_BIN)
         bins = (index + np.arange(-(fov_size // 2), fov_size - fov_size // 2)) % NUM_ANGLES_BIN
@@ -151,14 +139,6 @@ class NodeManager:
 
     def find(self, coords):
         return self.nodes.get(coords_key(coords))
-
-    def nearest_node(self, coords):
-        if not self.nodes:
-            return None
-        keys = list(self.nodes.keys())
-        arr = np.array(keys)
-        i = int(np.argmin(np.linalg.norm(arr - np.asarray(coords).reshape(1, 2), axis=1)))
-        return self.nodes[keys[i]]
 
     def update_graph(self, robot_location, frontiers, updating_map_info, map_info, global_frontier_mask):
         """Add new nodes and refresh utilities in the window around `robot_location` (MARVEL logic)."""

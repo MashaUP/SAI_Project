@@ -10,6 +10,8 @@ Each robot owns:
 From these it builds its own policy observation and picks its own action: N identical copies of
 the same policy run in parallel, one per robot, with no shared state at execution time.
 """
+import warnings
+
 import numpy as np
 import torch
 
@@ -17,9 +19,9 @@ from config import (CELL_SIZE, FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, NUM_HEADING_C
                     USE_PRIOR_FEATURES, USE_ROOM_FEATURES, updating_map_size)
 from semantic_marl.belief import LocalBelief, Packet
 from semantic_marl.comm import Message
-from semantic_marl.node_manager import NodeManager, best_angle_from_distribution, frontier_mask
+from semantic_marl.node_manager import NodeManager, best_angle_from_distribution
 from semantic_marl.semantics import N_OBJECTS, N_ROOM_TYPES, relevance_of_room_types
-from semantic_marl.utils import MapInfo, check_collision_batch, coords_key, get_cell_position_from_coords, get_frontier_in_map
+from semantic_marl.utils import MapInfo, check_collision_batch, coords_key, frontier_mask, get_cell_position_from_coords, get_frontier_in_map
 
 BASE_FEATURES = 6  # MARVEL: dx, dy, utility, guidepost, occupancy, best heading
 SEMANTIC_FEATURES = 3  # semantic utility, room relevance, goal flag
@@ -28,6 +30,20 @@ NODE_INPUT_DIM = BASE_FEATURES + SEMANTIC_FEATURES + N_ROOM_TYPES + N_OBJECTS + 
 COL = {'dx': 0, 'dy': 1, 'utility': 2, 'guidepost': 3, 'occupancy': 4, 'best_angle': 5, 'sem_utility': 6,
        'relevance': 7, 'goal': 8, 'room': slice(9, 9 + N_ROOM_TYPES),
        'targets': slice(9 + N_ROOM_TYPES, 9 + N_ROOM_TYPES + N_OBJECTS), 'target_known': NODE_INPUT_DIM - 1}
+
+
+def feature_flags():
+    """Ablation switches that change the meaning of the node features (stored in checkpoints)."""
+    return {'use_prior': bool(USE_PRIOR_FEATURES), 'use_room': bool(USE_ROOM_FEATURES)}
+
+
+def check_feature_flags(ckpt, path):
+    """Refuse a checkpoint trained with other ablation switches: it would run without error on inputs it never saw."""
+    saved = ckpt.get('feature_flags')
+    if saved is None:
+        warnings.warn(f'{path} has no feature_flags, cannot check that USE_PRIOR_FEATURES / USE_ROOM_FEATURES match')
+    elif saved != feature_flags():
+        raise ValueError(f'{path} was trained with {saved} but config.py has {feature_flags()}')
 
 
 def heading_window(center_bin, fov):

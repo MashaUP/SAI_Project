@@ -56,15 +56,15 @@ First results (100 test maps, baselines only, ideal channel):
 
 | planner | robots | success | SPL | steps to reach the target |
 |---|---|---|---|---|
-| nearest frontier | 2 | 1.00 | 0.477 | 31.0 |
-| semantic frontier | 2 | 1.00 | 0.516 | 22.7 |
-| nearest frontier | 4 | 1.00 | 0.550 | 19.8 |
-| semantic frontier | 4 | 1.00 | 0.559 | 17.6 |
+| nearest frontier | 2 | 1.00 | 0.465 | 32.2 |
+| semantic frontier | 2 | 1.00 | 0.523 | 22.5 |
+| nearest frontier | 4 | 1.00 | 0.534 | 20.6 |
+| semantic frontier | 4 | 1.00 | 0.565 | 17.6 |
 
-So the semantic prior already helps a hand-written planner (paired difference: 8.3 fewer steps with
-2 robots, 2.2 with 4). A degraded channel (50% drops, 2-step delay) costs the semantic planner about
+So the semantic prior already helps a hand-written planner (paired difference: 9.7 fewer steps with
+2 robots, 3.0 with 4). A degraded channel (50% drops, 2-step delay) costs the semantic planner about
 3 steps, and the hand-written coordination rule (frontier claims) helps the nearest-frontier planner
-but not the semantic one. The learned policy has to beat the semantic frontier baseline to be
+but not the semantic one (these two statements come from runs made before the latest simulator fixes and are stale). The learned policy has to beat the semantic frontier baseline to be
 interesting, and team coordination is where it can make a difference. Details in `README.md` and
 `results/`.
 

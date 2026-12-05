@@ -88,7 +88,8 @@ for every robot, in parallel:
  3. OBSERVATION    build node features from the OWN map and the teammates' last known poses
  4. DECISION       own copy of the policy -> (neighbour node, heading)
  5. INTENT round   broadcast the chosen node; all robots apply the same conflict rule
-                   (shortest travel first, ties by id, alternatives sorted by distance and coordinates)
+                   (shortest travel first, ties by id; a robot that loses its node takes the free graph neighbour
+                   of its own node closest to it, ties by coordinates; none free: keeps the node)
  6. MOTION         fly to the node; the sensor fires 6 times on the way; packets go into the own map
 ```
 
@@ -129,7 +130,7 @@ headings (pruned by information gain). The robot always has to move.
 | step penalty | team | -0.5 per decision step |
 | MARVEL frontier and heading terms | individual + team | weight 0.5 |
 | relevance-weighted novel free area | individual (cells first seen by this robot) | weight 1.0, normalized by the area of one FoV sector |
-| same, summed over the team | team | weight 0.5 |
+| same, over the cells newly seen by the team (each cell counted once) | team | weight 0.5 |
 | target seen for the first time | team | +5 |
 | target reached | team | +20 (episode ends when every target is reached) |
 | progress towards a known target | individual | 0.5 per 4 m of ground-truth path shortened |
@@ -213,20 +214,20 @@ meant to run on the GPU machine.
 
 | planner | robots | channel | success | SPL | steps | makespan (m) | first seen (step) |
 |---|---|---|---|---|---|---|---|
-| nearest frontier | 2 | ideal | 1.00 | 0.477 | 31.0 ± 27.2 | 151.0 ± 128.7 | 30.2 ± 27.3 |
-| semantic frontier | 2 | ideal | 1.00 | 0.516 | 22.7 ± 18.3 | 138.0 ± 111.5 | 21.7 ± 18.3 |
-| nearest frontier | 4 | ideal | 1.00 | 0.550 | 19.8 ± 16.2 | 119.4 ± 96.8 | 18.8 ± 16.2 |
-| semantic frontier | 4 | ideal | 1.00 | 0.559 | 17.6 ± 14.5 | 120.5 ± 98.8 | 16.7 ± 14.6 |
-| semantic frontier | 4 | 50% drops, 2-step delay | 1.00 | 0.515 | 20.9 ± 16.3 | 127.3 ± 99.9 | 20.0 ± 16.4 |
-| semantic frontier | 4 | 20 m range | 1.00 | 0.576 | 16.5 ± 13.5 | 110.2 ± 87.7 | 15.6 ± 13.5 |
-| nearest frontier, no claims | 4 | ideal | 1.00 | 0.519 | 23.6 ± 17.9 | 120.7 ± 93.1 | 22.5 ± 17.9 |
-| semantic frontier, no claims | 4 | ideal | 1.00 | 0.557 | 18.5 ± 16.9 | 124.1 ± 110.1 | 17.5 ± 17.1 |
+| nearest frontier | 2 | ideal | 1.00 | 0.465 | 32.2 ± 28.1 | 156.6 ± 135.9 | 30.8 ± 28.1 |
+| semantic frontier | 2 | ideal | 1.00 | 0.523 | 22.5 ± 18.5 | 136.3 ± 113.2 | 21.7 ± 18.5 |
+| nearest frontier | 4 | ideal | 1.00 | 0.534 | 20.6 ± 16.8 | 121.7 ± 102.5 | 19.6 ± 16.9 |
+| semantic frontier | 4 | ideal | 1.00 | 0.565 | 17.6 ± 14.4 | 117.8 ± 97.0 | 16.5 ± 14.4 |
+| semantic frontier | 4 | 50% drops, 2-step delay (stale) | 1.00 | 0.515 | 20.9 ± 16.3 | 127.3 ± 99.9 | 20.0 ± 16.4 |
+| semantic frontier | 4 | 20 m range (stale) | 1.00 | 0.576 | 16.5 ± 13.5 | 110.2 ± 87.7 | 15.6 ± 13.5 |
+| nearest frontier, no claims (stale) | 4 | ideal | 1.00 | 0.519 | 23.6 ± 17.9 | 120.7 ± 93.1 | 22.5 ± 17.9 |
+| semantic frontier, no claims (stale) | 4 | ideal | 1.00 | 0.557 | 18.5 ± 16.9 | 124.1 ± 110.1 | 17.5 ± 17.1 |
 
 Values are mean ± standard deviation over episodes. Since every planner runs the same 100
 episodes, differences are measured per episode (paired) and reported as mean ± standard error:
 
-- The semantic prior helps: 8.3 ± 1.4 fewer steps with two robots (better in 74% of the episodes)
-  and 2.2 ± 0.8 fewer with four. Makespan changes less, because the semantic planner accepts longer
+- The semantic prior helps: 9.7 ± 1.6 fewer steps with two robots (better in 75% of the episodes)
+  and 3.0 ± 0.7 fewer with four (58%). Makespan changes less, because the semantic planner accepts longer
   moves towards promising rooms, and the SPL gain is only clear with two robots.
 - Communication matters: with 50% message drops and a 2-step delay the semantic planner needs
   3.3 ± 0.9 more steps. A 20 m range limit made no significant difference (-1.1 ± 0.7 steps), probably
@@ -235,6 +236,10 @@ episodes, differences are measured per episode (paired) and reported as mean ± 
   lower-id teammate) is worth 3.8 ± 0.7 steps for the nearest-frontier planner, but nothing
   significant for the semantic one (0.9 ± 1.2). This is the gap a learned decentralized policy should
   close: deciding who goes to which promising room.
+
+Rows marked *stale* (and the communication and coordination bullets above, whose numbers come from
+those rows) were measured before the conflict-resolution, SPL and team-reward fixes and have not been re-run;
+the ideal-channel rows were re-run after them.
 
 Per-episode results are in `results/` (CSV files and markdown summaries).
 

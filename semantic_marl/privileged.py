@@ -14,8 +14,6 @@ from config import FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, USE_PRIOR_FEATURES, USE_R
 from semantic_marl.agent import COL, NODE_INPUT_DIM
 from semantic_marl.semantics import relevance_of_room_types
 
-CRITIC_INPUT_DIM = NODE_INPUT_DIM + 1  # + explored flag
-
 
 def build_privileged_observation(agent, obs, aux, env, true_locations):
     gt = env.gt_graph

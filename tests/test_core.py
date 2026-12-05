@@ -15,13 +15,17 @@ from config import CELL_SIZE, FREE, K_SIZE, NUM_HEADING_CANDIDATES, OCCUPIED  # 
 from semantic_marl.agent import NODE_INPUT_DIM  # noqa: E402
 from semantic_marl.belief import LocalBelief, Packet  # noqa: E402
 from semantic_marl.buffer import ReplayBuffer  # noqa: E402
+from semantic_marl.agent import COL  # noqa: E402
 from semantic_marl.comm import CommChannel, Message, resolve_conflicts  # noqa: E402
 from semantic_marl.env import SemanticEnv, load_marvel_map  # noqa: E402
 from semantic_marl.model import PolicyNet, QNet  # noqa: E402
 from semantic_marl.planners import PolicyPlanner, make_planner  # noqa: E402
-from semantic_marl.rollout import Episode  # noqa: E402
+from semantic_marl.privileged import build_privileged_observation  # noqa: E402
+from semantic_marl.rollout import Episode, alternative_node  # noqa: E402
 from semantic_marl.semantics import N_OBJECTS, OBJECT_ROOM_PRIOR, generate_semantics  # noqa: E402
 from semantic_marl.sensor import fov_raycast  # noqa: E402
+from semantic_marl.utils import coords_key  # noqa: E402
+from train import sac_update  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_MAP = os.path.join(ROOT, 'maps', 'test', '1.png')
@@ -72,24 +76,44 @@ def test_lossy_channel_drops_everything():
     assert delayed.receive(1, 1, 'map') == [] and len(delayed.receive(1, 2, 'map')) == 1
 
 
-def test_conflict_resolution_is_consistent():
-    nodes = np.array([[0, 0], [4, 0], [0, 4], [4, 4], [8, 0]], dtype=float)
+@pytest.fixture(scope='module')
+def observed_episode():
+    """Episode after the first map round: every robot has its own graph and observation."""
+    ep = Episode(TEST_MAP, PolicyPlanner(PolicyNet(NODE_INPUT_DIM, 32, 36)), n_agents=3, seed=1)
+    return ep, ep.map_round_and_observe(0)
 
-    def make_alt(order):  # each robot stores its nodes in a different order
-        arr = nodes[order]
 
-        def alt(c, taken):
-            d = np.round(np.linalg.norm(arr - c, axis=1), 3)
-            for j in np.lexsort((arr[:, 1], arr[:, 0], d)):
-                if (arr[j, 0], arr[j, 1]) not in taken:
-                    return arr[j]
-            return c
-        return alt
+def test_alternative_node_is_a_free_neighbour_never_the_current_node(observed_episode):
+    ep, _ = observed_episode
+    agent = ep.agents[0]
+    node = agent.nm.find(agent.location)
+    own = coords_key(agent.location)
+    neighbours = {coords_key(c): np.asarray(c) for c in node.neighbor_list if coords_key(c) != own}
+    wanted = next(iter(neighbours.values()))
+    taken = {coords_key(wanted)}
+    alt = alternative_node(agent, agent.location, wanted, taken)
+    assert coords_key(alt) in neighbours and coords_key(alt) not in taken
+    # nothing free: the intended node is kept (conflict accepted), the robot never stays where it is
+    alt = alternative_node(agent, agent.location, wanted, set(neighbours))
+    assert coords_key(alt) == coords_key(wanted)
+    # three robots wanting the same node end on three different neighbours
+    intents = {i: (wanted, 4.0, agent.location) for i in range(3)}
+    finals = [coords_key(resolve_conflicts(i, agent.location, intents, lambda c, t, loc: alternative_node(agent, loc, c, t)))
+              for i in range(3)]
+    assert len(set(finals)) == 3 and own not in finals
 
-    intents = {0: (nodes[1], 4.0), 1: (nodes[1], 4.0), 2: (nodes[1], 4.0)}
-    rng = np.random.default_rng(0)
-    finals = [tuple(resolve_conflicts(i, None, intents, make_alt(rng.permutation(5)))) for i in range(3)]
-    assert len(set(finals)) == 3
+
+def test_privileged_observation_shares_node_order_with_policy(observed_episode):
+    ep, obs_aux = observed_episode
+    agent, (obs, aux) = ep.agents[0], obs_aux[0]
+    gt = build_privileged_observation(agent, obs, aux, ep.env, ep.true_locations())
+    n = obs['node_inputs'].shape[0]
+    assert gt['current_index'] == obs['current_index']
+    assert np.array_equal(gt['current_edge'], obs['current_edge'])
+    assert np.array_equal(gt['frontier_distribution'][:n], obs['frontier_distribution'])
+    cols = [COL['dx'], COL['dy'], COL['utility'], COL['best_angle']]
+    assert np.allclose(gt['node_inputs'][:n][:, cols], obs['node_inputs'][:, cols]), 'first rows must be the robot graph, same order'
+    assert np.all(gt['node_inputs'][:n, -1] == 1) and np.all(gt['node_inputs'][n:, -1] == 0)
 
 
 @pytest.mark.parametrize('planner', ['nearest', 'semantic'])
@@ -129,3 +153,33 @@ def test_training_batch_shapes_and_losses():
     assert torch.isfinite(torch.gather(qv, 1, action)).all()
     # actions are never masked ones
     assert all(tr['action'] // NUM_HEADING_CANDIDATES < len(tr['obs']['current_edge']) for tr in data)
+
+
+def test_transitions_are_linked_and_timeout_is_not_terminal():
+    torch.manual_seed(0)
+    ep = Episode(TEST_MAP, PolicyPlanner(PolicyNet(NODE_INPUT_DIM, 32, 36)), n_agents=2, seed=2, max_steps=4, collect=True)
+    _, data = ep.run()
+    steps = ep.metrics['steps']
+    for i in range(2):
+        tr = data[i * steps:(i + 1) * steps]
+        assert all(t['next_obs'] is u['obs'] and t['next_gt'] is u['gt'] for t, u in zip(tr, tr[1:])), 'next state by reference'
+        assert all(t['done'] == 0 for t in tr[:-1])
+        assert tr[-1]['done'] == int(ep.env.done), 'a timeout must not be stored as terminal'
+    assert not ep.env.done, 'seed 2 does not finish in 4 steps, so the timeout path is what was tested'
+
+
+def test_sac_update_runs_and_changes_parameters():
+    torch.manual_seed(0)
+    policy = PolicyNet(NODE_INPUT_DIM, 32, 36)
+    ep = Episode(TEST_MAP, PolicyPlanner(policy), n_agents=2, seed=2, max_steps=4, collect=True)
+    buf = ReplayBuffer(100)
+    buf.extend(ep.run()[1])
+    q1, q2, t1, t2 = (QNet(NODE_INPUT_DIM, 32, 36, 3) for _ in range(4))
+    log_alpha = torch.tensor([-2.0], requires_grad=True)
+    opts = tuple(torch.optim.Adam(p, lr=1e-3) for p in (policy.parameters(), q1.parameters(), q2.parameters(), [log_alpha]))
+    before = [p.detach().clone() for p in list(policy.parameters()) + list(q1.parameters())] + [log_alpha.detach().clone()]
+    stats = sac_update(buf.sample(4, 'cpu', True, True), policy, q1, q2, t1, t2, opts, log_alpha, 0.1)
+    assert np.all(np.isfinite(stats))
+    after = list(policy.parameters()) + list(q1.parameters()) + [log_alpha]
+    assert all(not torch.equal(b, a.detach()) for b, a in zip(before, after) if a.grad is not None and a.grad.abs().sum() > 0)
+    assert any(not torch.equal(b, a.detach()) for b, a in zip(before, after))

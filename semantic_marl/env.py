@@ -15,7 +15,7 @@ from scipy.sparse.csgraph import dijkstra
 from skimage import io
 from skimage.measure import block_reduce
 
-from config import (CELL_SIZE, FREE, FRONTIER_CELL_SIZE, MAX_EPISODE_STEP, NODE_RESOLUTION, NUM_NODE_NEIGHBORS, OCCUPIED,
+from config import (CELL_SIZE, FREE, FRONTIER_CELL_SIZE, NODE_RESOLUTION, NUM_NODE_NEIGHBORS, OCCUPIED,
                     SUCCESS_DISTANCE, TARGETS_PER_EPISODE, UNKNOWN)
 from semantic_marl.belief import Packet
 from semantic_marl.semantics import TARGET_CATEGORIES, generate_semantics
@@ -109,8 +109,7 @@ class GroundTruthGraph:
 
 
 class SemanticEnv:
-    def __init__(self, map_path, n_agents, fov, sensor_range, n_targets=TARGETS_PER_EPISODE, seed=None,
-                 targets=None):
+    def __init__(self, map_path, n_agents, fov, sensor_range, n_targets=TARGETS_PER_EPISODE, seed=None):
         # independent random streams: the same seed gives the same building and the same target
         # whatever the team size or the planner
         seq = np.random.SeedSequence(seed)
@@ -141,8 +140,8 @@ class SemanticEnv:
 
         # initial 360 deg scan from the start cell, shared by all robots (MARVEL does the same)
         self.initial_packet = self._packet_from_cells(*fov_raycast(start_cell, self.range_cells, 0, 360, self.ground_truth))
-        self._mark_team(self.initial_packet)
-        self.targets = self._select_targets(n_targets) if targets is None else list(targets)
+        self.mark_team(self.initial_packet)
+        self.targets = self._select_targets(n_targets)
         init_info = MapInfo(np.where(self.team_occ == FREE, FREE, UNKNOWN).astype(np.uint8), self.origin_x, self.origin_y, CELL_SIZE)
         free_nodes = get_updating_node_coords(np.array([0.0, 0.0]), init_info)
         choice = self.rng.choice(free_nodes.shape[0], n_agents, replace=free_nodes.shape[0] < n_agents)
@@ -150,7 +149,7 @@ class SemanticEnv:
         self.start_headings = self.rng.uniform(0, 360, size=n_agents)
         self.start_packets = [self.sense(loc, h) for loc, h in zip(self.start_locations, self.start_headings)]
         for p in self.start_packets:
-            self._mark_team(p)
+            self.mark_team(p)
 
         self.target_goal_nodes = {}
         for t in self.targets:
@@ -162,8 +161,6 @@ class SemanticEnv:
         self.seen_targets = set()
         self.reached_targets = set()
         self._update_seen_targets()
-        self.initial_seen = set(self.seen_targets)
-        self.max_steps = MAX_EPISODE_STEP
         self.team_frontiers = get_frontier_in_map(self.team_info)
 
     # ---------------------------------------------------------------------------------- sensing
@@ -171,13 +168,12 @@ class SemanticEnv:
         return Packet(ys=ys, xs=xs, occ=self.ground_truth[ys, xs].copy(), room=self.semantics.room_type[ys, xs].copy(),
                       obj=self.semantics.object_map[ys, xs].copy(), step=step)
 
-    def _mark_team(self, packet):
-        """Write a packet in the team map. Returns the mask (over packet cells) of team-novel cells."""
-        if len(packet) == 0:
-            return np.zeros(0, dtype=bool)
-        novel = self.team_occ[packet.ys, packet.xs] == UNKNOWN
+    def team_novel(self, packet):
+        """Mask (over packet cells) of cells the team has not seen yet."""
+        return self.team_occ[packet.ys, packet.xs] == UNKNOWN
+
+    def mark_team(self, packet):
         self.team_occ[packet.ys, packet.xs] = packet.occ
-        return novel
 
     def sense(self, location, heading, step=0):
         cell = get_cell_position_from_coords(location, self.gt_info)
@@ -193,15 +189,6 @@ class SemanticEnv:
         delta = len(self.team_frontiers) if len(new) == 0 else len(self.team_frontiers - new)
         self.team_frontiers = new
         return delta / (self.sensor_range * 3.14 // FRONTIER_CELL_SIZE)
-
-    def sense_and_mark(self, location, heading, step=0):
-        """Sense and register the packet in the team map. Returns (packet, novel mask)."""
-        packet = self.sense(location, heading, step)
-        novel = self._mark_team(packet)
-        return packet, novel
-
-    def location_from_cell(self, cell):
-        return np.array([cell[0] * CELL_SIZE + self.origin_x, cell[1] * CELL_SIZE + self.origin_y])
 
     # ---------------------------------------------------------------------------------- task
     def _select_targets(self, n_targets):

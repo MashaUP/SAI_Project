@@ -12,7 +12,9 @@ Examples:
 import argparse
 import csv
 import os
+import sys
 import time
+import traceback
 from multiprocessing import Pool
 
 import numpy as np
@@ -53,11 +55,12 @@ _NET_CACHE = {}
 def _load_policy(path):
     if path not in _NET_CACHE:
         import torch
-        from semantic_marl.agent import NODE_INPUT_DIM
+        from semantic_marl.agent import NODE_INPUT_DIM, check_feature_flags
         from semantic_marl.model import PolicyNet
         torch.set_num_threads(1)
         net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN)
         ckpt = torch.load(path, map_location='cpu')
+        check_feature_flags(ckpt, path)
         net.load_state_dict(ckpt['policy_model'])
         net.eval()
         _NET_CACHE[path] = net
@@ -78,6 +81,14 @@ def run_one(job):
     metrics.update({'planner': planner_name, 'n_agents': n_agents, 'fov': a['fov'], 'sensor_range': a['sensor_range'],
                     'comm_drop': a['comm_drop'], 'comm_delay': a['comm_delay'], 'comm_range': a['comm_range']})
     return metrics
+
+
+def _safe_run(job):
+    """run_one that returns the error text instead of raising, so the other jobs still finish."""
+    try:
+        return run_one(job)
+    except Exception:
+        return f'FAILED {job[:4]}:\n{traceback.format_exc()}'
 
 
 def summarize(rows):
@@ -107,20 +118,31 @@ def main():
             for i, m in enumerate(maps):
                 jobs.append((planner, m, i + 1, n_agents, a, i < args.gifs))
     t = time.time()
-    if args.workers > 1:
-        with Pool(args.workers) as pool:
-            rows = pool.map(run_one, jobs, chunksize=1)
-    else:
-        rows = [run_one(j) for j in jobs]
     os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
+    rows, failed = [], 0
     with open(args.out, 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction='ignore')
         w.writeheader()
-        for r in rows:
-            w.writerow(r)
+        # rows are written as they arrive: one failing episode must not lose the others
+        if args.workers > 1:
+            pool = Pool(args.workers)
+            results = pool.imap(_safe_run, jobs, chunksize=1)
+        else:
+            results = map(_safe_run, jobs)
+        for r in results:
+            if isinstance(r, dict):
+                rows.append(r)
+                w.writerow(r)
+                f.flush()
+            else:
+                failed += 1
+                print(r, file=sys.stderr)
+        if args.workers > 1:
+            pool.close()
+            pool.join()
     table = summarize(rows)
     print(table)
-    print(f'\n{len(rows)} episodes in {time.time() - t:.0f}s, per-episode results in {args.out}')
+    print(f'\n{len(rows)} episodes ({failed} failed) in {time.time() - t:.0f}s, per-episode results in {args.out}')
     with open(os.path.splitext(args.out)[0] + '_summary.md', 'w') as f:
         f.write(table + '\n')
 

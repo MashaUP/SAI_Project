@@ -24,7 +24,7 @@ import torch.nn as nn
 import torch.optim as optim
 
 import config as C
-from semantic_marl.agent import NODE_INPUT_DIM
+from semantic_marl.agent import NODE_INPUT_DIM, check_feature_flags, feature_flags
 from semantic_marl.buffer import ReplayBuffer
 from semantic_marl.model import PolicyNet, QNet
 from semantic_marl.planners import PolicyPlanner
@@ -78,8 +78,9 @@ def map_list(directory):
 class Runner:
     """Collects one episode with the current policy weights."""
 
-    def __init__(self, worker_id, kwargs, maps, gif_dir, device='cpu'):
+    def __init__(self, worker_id, kwargs, maps, gif_dir, device='cpu', seed=0):
         self.worker_id = worker_id
+        self.seed = seed
         self.kwargs = kwargs
         self.maps = maps
         self.gif_dir = gif_dir
@@ -89,12 +90,64 @@ class Runner:
 
     def job(self, weights, episode_number):
         self.net.load_state_dict(weights)
+        # workers have their own torch RNG: seed it per episode so that --seed makes the action sampling repeatable
+        torch.manual_seed(self.seed + episode_number)
         record = episode_number % C.SAVE_GIF_INTERVAL == 0
         map_path = self.maps[episode_number % len(self.maps)]
         episode = Episode(map_path, PolicyPlanner(self.net, greedy=False), seed=episode_number, collect=True,
                           record=record, gif_dir=self.gif_dir, device=self.device, episode_id=episode_number, **self.kwargs)
         metrics, data = episode.run()
         return data, metrics, {'id': self.worker_id, 'episode': episode_number}
+
+
+def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target):
+    """One discrete-SAC step on a replay batch. `opts` = (policy, q1, q2, alpha) optimizers.
+    Returns the values logged to TensorBoard."""
+    policy_opt, q1_opt, q2_opt, alpha_opt = opts
+    obs, next_obs, state, next_state, action, reward, done = batch
+
+    with torch.no_grad():
+        q_values = torch.min(q1(*state), q2(*state))
+    logp = policy(*obs)
+    alpha = log_alpha.exp().detach()
+    policy_loss = torch.sum(logp.exp().unsqueeze(2) * (alpha * logp.unsqueeze(2) - q_values), dim=1).mean()
+    policy_opt.zero_grad()
+    policy_loss.backward()
+    policy_grad = torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=100)
+    policy_opt.step()
+
+    with torch.no_grad():
+        next_logp = policy(*next_obs)
+        next_q = torch.min(q1_target(*next_state), q2_target(*next_state))
+        value_next = torch.sum(next_logp.unsqueeze(2).exp() * (next_q - log_alpha.exp() * next_logp.unsqueeze(2)), dim=1).unsqueeze(1)
+        target_q = reward + C.GAMMA * (1 - done) * value_next
+
+    mse = nn.MSELoss()
+    q1_loss = mse(torch.gather(q1(*state), 1, action), target_q)
+    q1_opt.zero_grad()
+    q1_loss.backward()
+    q_grad = torch.nn.utils.clip_grad_norm_(q1.parameters(), max_norm=20000)
+    q1_opt.step()
+    q2_loss = mse(torch.gather(q2(*state), 1, action), target_q)
+    q2_opt.zero_grad()
+    q2_loss.backward()
+    torch.nn.utils.clip_grad_norm_(q2.parameters(), max_norm=20000)
+    q2_opt.step()
+
+    entropy = (logp.detach() * logp.detach().exp()).sum(dim=-1)
+    alpha_loss = -(log_alpha * (entropy + entropy_target)).mean()
+    alpha_opt.zero_grad()
+    alpha_loss.backward()
+    alpha_opt.step()
+
+    return [reward.mean().item(), value_next.mean().item(), policy_loss.item(), q1_loss.item(), -entropy.mean().item(),
+            policy_grad.item(), q_grad.item(), log_alpha.item(), alpha_loss.item()]
+
+
+def save_checkpoint(ckpt, path):
+    """Write to a temporary file first: a Ctrl-C during the write must not destroy the only checkpoint."""
+    torch.save(ckpt, path + '.tmp')
+    os.replace(path + '.tmp', path)
 
 
 def main():
@@ -123,11 +176,13 @@ def main():
     q1_opt = optim.Adam(q1.parameters(), lr=args.lr)
     q2_opt = optim.Adam(q2.parameters(), lr=args.lr)
     alpha_opt = optim.Adam([log_alpha], lr=C.ALPHA_LR)
+    opts = (policy_opt, q1_opt, q2_opt, alpha_opt)
     entropy_target = C.TARGET_ENTROPY_SCALE * (-np.log(1 / C.K_SIZE))
 
     episode = 0
     if args.resume and os.path.exists(f'{model_dir}/checkpoint.pth'):
         ckpt = torch.load(f'{model_dir}/checkpoint.pth', map_location=device)
+        check_feature_flags(ckpt, f'{model_dir}/checkpoint.pth')
         policy.load_state_dict(ckpt['policy_model'])
         q1.load_state_dict(ckpt['q_net1_model'])
         q2.load_state_dict(ckpt['q_net2_model'])
@@ -159,7 +214,7 @@ def main():
         import ray
         ray.init(ignore_reinit_error=True)
         RemoteRunner = ray.remote(num_cpus=1)(Runner)
-        runners = [RemoteRunner.remote(i, kwargs, maps, gif_dir) for i in range(args.workers)]
+        runners = [RemoteRunner.remote(i, kwargs, maps, gif_dir, seed=args.seed) for i in range(args.workers)]
         weights_ref = ray.put(cpu_weights())
         jobs = []
         for r in runners:
@@ -175,7 +230,7 @@ def main():
                 jobs.append(runners[info['id']].job.remote(weights_ref, episode))
             return out
     else:
-        local = Runner(0, kwargs, maps, gif_dir)
+        local = Runner(0, kwargs, maps, gif_dir, seed=args.seed)
 
         def next_results():
             nonlocal episode
@@ -201,49 +256,15 @@ def main():
 
             if len(buffer) >= args.min_buffer:
                 for _ in range(C.UPDATES_PER_EPISODE):
-                    obs, next_obs, state, next_state, action, reward, done = buffer.sample(args.batch_size, device, use_gt, use_agents)
-
-                    with torch.no_grad():
-                        q_values = torch.min(q1(*state), q2(*state))
-                    logp = policy(*obs)
-                    alpha = log_alpha.exp().detach()
-                    policy_loss = torch.sum(logp.exp().unsqueeze(2) * (alpha * logp.unsqueeze(2) - q_values), dim=1).mean()
-                    policy_opt.zero_grad()
-                    policy_loss.backward()
-                    policy_grad = torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=100)
-                    policy_opt.step()
-
-                    with torch.no_grad():
-                        next_logp = policy(*next_obs)
-                        next_q = torch.min(q1_target(*next_state), q2_target(*next_state))
-                        value_next = torch.sum(next_logp.unsqueeze(2).exp() * (next_q - log_alpha.exp() * next_logp.unsqueeze(2)), dim=1).unsqueeze(1)
-                        target_q = reward + C.GAMMA * (1 - done) * value_next
-
-                    mse = nn.MSELoss()
-                    q1_loss = mse(torch.gather(q1(*state), 1, action), target_q)
-                    q1_opt.zero_grad()
-                    q1_loss.backward()
-                    q_grad = torch.nn.utils.clip_grad_norm_(q1.parameters(), max_norm=20000)
-                    q1_opt.step()
-                    q2_loss = mse(torch.gather(q2(*state), 1, action), target_q)
-                    q2_opt.zero_grad()
-                    q2_loss.backward()
-                    torch.nn.utils.clip_grad_norm_(q2.parameters(), max_norm=20000)
-                    q2_opt.step()
-
-                    entropy = (logp.detach() * logp.detach().exp()).sum(dim=-1)
-                    alpha_loss = -(log_alpha * (entropy + entropy_target)).mean()
-                    alpha_opt.zero_grad()
-                    alpha_loss.backward()
-                    alpha_opt.step()
+                    batch = buffer.sample(args.batch_size, device, use_gt, use_agents)
+                    stats = sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target)
 
                     updates += 1
                     if updates % C.TARGET_UPDATE_INTERVAL == 0:
                         q1_target.load_state_dict(q1.state_dict())
                         q2_target.load_state_dict(q2.state_dict())
 
-                train_log.append([reward.mean().item(), value_next.mean().item(), policy_loss.item(), q1_loss.item(),
-                                  -entropy.mean().item(), policy_grad.item(), q_grad.item(), log_alpha.item(), alpha_loss.item()])
+                train_log.append(stats)
                 if args.workers > 0:
                     weights_ref = ray.put(cpu_weights())
 
@@ -265,8 +286,9 @@ def main():
                 ckpt = {'policy_model': policy.state_dict(), 'q_net1_model': q1.state_dict(), 'q_net2_model': q2.state_dict(),
                         'log_alpha': log_alpha.detach().cpu(), 'policy_optimizer': policy_opt.state_dict(),
                         'q_net1_optimizer': q1_opt.state_dict(), 'q_net2_optimizer': q2_opt.state_dict(),
-                        'log_alpha_optimizer': alpha_opt.state_dict(), 'episode': episode, 'node_input_dim': NODE_INPUT_DIM}
-                torch.save(ckpt, f'{model_dir}/checkpoint.pth')
+                        'log_alpha_optimizer': alpha_opt.state_dict(), 'episode': episode, 'node_input_dim': NODE_INPUT_DIM,
+                        'feature_flags': feature_flags()}
+                save_checkpoint(ckpt, f'{model_dir}/checkpoint.pth')
                 print(f'saved checkpoint at episode {episode} ({updates} updates)')
     except KeyboardInterrupt:
         print('Interrupted')

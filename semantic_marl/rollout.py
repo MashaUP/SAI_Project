@@ -18,7 +18,7 @@ The environment is only used for sensing (ground-truth packets), success checks 
 import numpy as np
 
 from config import (CELL_SIZE, COMM_DELAY, FRONTIER_CELL_SIZE, COMM_DROP_PROB, COMM_RANGE, FOV, FREE, GIF_DIR, MAX_EPISODE_STEP, N_AGENTS,
-                    NODE_RESOLUTION, NUM_SIM_STEPS, R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SENSOR_RANGE,
+                    NODE_RESOLUTION, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, NUM_SIM_STEPS, R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SENSOR_RANGE,
                     SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, USE_PRIOR_FEATURES, VELOCITY, W_EXPLORE, W_PROGRESS, W_SEMANTIC_IND,
                     W_SEMANTIC_TEAM, YAW_RATE)
 from semantic_marl.agent import Agent
@@ -31,12 +31,43 @@ from semantic_marl.semantics import mean_relevance, relevance_of_room_types
 from semantic_marl.utils import coords_key, get_cell_position_from_coords
 
 
+def alternative_node(agent, location, coords, taken):
+    """Free neighbour of the node at `location` that is closest to `coords` (the lost intent).
+
+    Only graph neighbours are allowed: any other node may be behind a wall or be the robot's own node
+    (robots always move). The tie-break must not depend on the local node order, otherwise two robots
+    that run the rule on the same intents can reach different conclusions. If no neighbour is free the
+    intended node is kept (the conflict is accepted).
+    """
+    node = agent.nm.find(location)
+    if node is None:
+        return coords
+    own = coords_key(location)
+    free = {}
+    for c in node.neighbor_list:
+        k = coords_key(c)
+        if k != own and k not in taken:
+            free[k] = np.asarray(c, dtype=float)
+    if not free:
+        return coords
+    best = min(free, key=lambda k: (round(float(np.linalg.norm(np.asarray(k) - coords)), 3), k[0], k[1]))
+    return free[best]
+
+
+def final_heading_candidate(agent, obs, aux, node_coords, action, fallback):
+    """Heading of candidate rank `action % 3` for `node_coords`, used when conflict resolution changed the
+    node the policy chose (the chosen heading belongs to the old node)."""
+    w = np.where(obs['current_edge'] == agent.nm.node_index(node_coords))[0]
+    if len(w) == 0:
+        return fallback
+    return float(aux['heading_bins'][w[0], action % NUM_HEADING_CANDIDATES] * (360 / NUM_ANGLES_BIN))
+
+
 class Episode:
     def __init__(self, map_path, planner, n_agents=N_AGENTS, fov=FOV, sensor_range=SENSOR_RANGE,
                  n_targets=TARGETS_PER_EPISODE, comm_range=COMM_RANGE, comm_drop=COMM_DROP_PROB, comm_delay=COMM_DELAY,
                  success_mode=SUCCESS_MODE, max_steps=MAX_EPISODE_STEP, seed=None, collect=False, record=False,
                  gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False):
-        self.rng = np.random.default_rng(seed)
         self.env = SemanticEnv(map_path, n_agents, fov, sensor_range, n_targets=n_targets, seed=seed)
         self.comm = CommChannel(n_agents, comm_range, comm_drop, comm_delay, rng=np.random.default_rng(None if seed is None else seed + 1))
         self.planner = planner
@@ -76,38 +107,38 @@ class Episode:
             out.append(a.build_observation())
         return out
 
-    def intent_round(self, step, decisions):
-        """Step 5: broadcast intended nodes, every robot solves conflicts locally."""
+    def intent_round(self, step, decisions, obs_aux):
+        """Step 5: broadcast intended nodes, every robot solves conflicts locally.
+        Returns the final node and the heading to use for every robot."""
         positions = self.true_locations()
         for a, d in zip(self.agents, decisions):
             self.comm.broadcast(a.make_intent_message(step, d[2], np.linalg.norm(d[2] - a.location)), positions)
-        finals = []
-        for a, d in zip(self.agents, decisions):
-            intents = {a.id: (d[2], float(np.linalg.norm(d[2] - a.location)))}
+        finals, headings = [], []
+        for a, d, (obs, aux) in zip(self.agents, decisions, obs_aux):
+            intents = {a.id: (d[2], float(np.linalg.norm(d[2] - a.location)), a.location)}
             for m in self.comm.receive(a.id, step, 'intent'):
-                intents[m.sender] = (m.intent, m.intent_dist)
+                intents[m.sender] = (m.intent, m.intent_dist, m.location)
+            alternative = lambda coords, taken, loc, agent=a: alternative_node(agent, loc, coords, taken)
+            final = np.asarray(resolve_conflicts(a.id, a.location, intents, alternative), dtype=float)
+            finals.append(final)
+            same = coords_key(final) == coords_key(d[2])
+            headings.append(d[3] if same else final_heading_candidate(a, obs, aux, final, d[0], d[3]))
+        return finals, headings
 
-            def alternative(coords, taken, agent=a):
-                # tie-breaking must not depend on the local node order, otherwise two robots that run
-                # the rule on the same intents can reach different conclusions
-                keys, _, all_coords, _, _ = agent.nm.graph_arrays()
-                d = np.round(np.linalg.norm(all_coords - coords, axis=1), 3)
-                order = np.lexsort((all_coords[:, 1], all_coords[:, 0], d))
-                for j in order:
-                    if keys[j] not in taken:
-                        return all_coords[j]
-                return coords
+    def relevance_sum(self, rooms, targets):
+        """Reward weight of novel free cells with these room types (room-blind in the no-prior ablation)."""
+        if USE_PRIOR_FEATURES:
+            return float(relevance_of_room_types(rooms.astype(int), targets).sum())
+        # no-prior ablation: plain novel area, rescaled so the reward keeps the same expected size
+        return float(len(rooms)) * mean_relevance(targets)
 
-            finals.append(np.asarray(resolve_conflicts(a.id, a.location, intents, alternative), dtype=float))
-        return finals
-
-    def execute(self, step, finals, decisions):
-        """Step 6. Returns per-robot dicts with the raw reward ingredients."""
+    def execute(self, step, finals, headings):
+        """Step 6. Returns per-robot dicts with the raw reward ingredients and the team's novel relevance."""
         info = [{} for _ in self.agents]
         cells_path, headings_path = [], []
         targets = self.env.remaining_targets
-        for a, target, d, inf in zip(self.agents, finals, decisions, info):
-            final_heading = compute_allowable_heading(a.location, target, a.heading, d[3], VELOCITY, YAW_RATE)
+        for a, target, heading, inf in zip(self.agents, finals, headings, info):
+            final_heading = compute_allowable_heading(a.location, target, a.heading, heading, VELOCITY, YAW_RATE)
             c0 = get_cell_position_from_coords(a.location, self.env.gt_info)
             c1 = get_cell_position_from_coords(target, self.env.gt_info)
             cells = np.round(np.linspace(c0, c1, NUM_SIM_STEPS + 1)[1:]).astype(int)
@@ -115,20 +146,22 @@ class Episode:
             headings_path.append(smooth_heading_change(a.heading, final_heading, NUM_SIM_STEPS))
             inf['final_heading'] = final_heading
             inf['novel_relevance'] = 0.0
-            inf['novel_cells'] = 0
+        team_relevance = 0.0
+        width = self.env.shape[1]
         for l in range(NUM_SIM_STEPS):
-            for q, a in enumerate(self.agents):
-                packet = self.env.sense_cell(cells_path[q][l], headings_path[q][l], step)
-                novel = self.env._mark_team(packet)
+            packets = [self.env.sense_cell(cells_path[q][l], headings_path[q][l], step) for q in range(self.n_agents)]
+            # novelty is judged against the team map as it was before this sub-step, so that robots seeing the
+            # same new cell are not ranked by index: each gets full individual credit, the team counts it once
+            novel = [self.env.team_novel(p) & (p.occ == FREE) for p in packets]
+            for q, (a, packet, nv) in enumerate(zip(self.agents, packets, novel)):
+                self.env.mark_team(packet)
                 a.observe(packet)
-                free_novel = novel & (packet.occ == FREE)
-                info[q]['novel_cells'] += int(free_novel.sum())
-                if free_novel.any():
-                    if USE_PRIOR_FEATURES:
-                        info[q]['novel_relevance'] += float(relevance_of_room_types(packet.room[free_novel].astype(int), targets).sum())
-                    else:
-                        # no-prior ablation: plain novel area, rescaled so the reward keeps the same expected size
-                        info[q]['novel_relevance'] += float(free_novel.sum()) * mean_relevance(targets)
+                if nv.any():
+                    info[q]['novel_relevance'] += self.relevance_sum(packet.room[nv], targets)
+            flat = np.concatenate([p.ys[nv] * width + p.xs[nv] for p, nv in zip(packets, novel)])
+            if flat.size:
+                rooms = np.concatenate([p.room[nv] for p, nv in zip(packets, novel)])
+                team_relevance += self.relevance_sum(rooms[np.unique(flat, return_index=True)[1]], targets)
             if self.record and (self.record_substeps or l == NUM_SIM_STEPS - 1):
                 self.frames.append(self.render(step, [cp[l] for cp in cells_path], [hp[l] for hp in headings_path]))
         for a, target, inf in zip(self.agents, finals, info):
@@ -143,7 +176,7 @@ class Episode:
             travel_angle = np.degrees(np.arctan2(target[1] - a.location[1], target[0] - a.location[0]) % (2 * np.pi))
             inf['explore_reward'] = float(utility_reward + np.cos(np.radians(inf['final_heading'] - travel_angle)))
             a.move_to(target, inf['final_heading'])
-        return info
+        return info, team_relevance
 
     # --------------------------------------------------------------------------------- main loop
     def run(self):
@@ -158,20 +191,25 @@ class Episode:
             if self.collect:
                 gt_obs = [build_privileged_observation(a, o, x, env, self.true_locations()) for a, (o, x) in zip(self.agents, obs_aux)]
             decisions = [self.planner.act(a, o, x) for a, (o, x) in zip(self.agents, obs_aux)]
-            finals = self.intent_round(step, decisions)
+            finals, headings = self.intent_round(step, decisions, obs_aux)
 
             seen_before = set(env.seen_targets)
             known_targets = [t for t in env.remaining_targets if t in seen_before]
             d_before = [env.distance_to_goal(a.location, known_targets) if known_targets else 0.0 for a in self.agents]
             cur_locs = self.true_locations()
-            info = self.execute(step, finals, decisions)
+            info, team_relevance = self.execute(step, finals, headings)
             newly_seen, newly_reached = env.update_task(self.true_locations(), self.success_mode)
             for t in newly_reached:
-                for a in self.agents:
-                    if self.success_mode == 'see' or coords_key(a.location) in env.goal_keys[t]:
-                        a.reached.add(t)
-                        if reach_dist is None:
-                            reach_dist = a.travel_dist
+                # the robots that made the team succeed: standing on a goal node, or holding the target in their own
+                # belief (right after execute only the sensing robots do, teammates get it in the next map round)
+                if self.success_mode == 'see':
+                    hit = [a for a in self.agents if a.belief.target_cells([t])[0].size]
+                else:
+                    hit = [a for a in self.agents if coords_key(a.location) in env.goal_keys[t]]
+                for a in self.agents if self.success_mode == 'see' else hit:
+                    a.reached.add(t)
+                if reach_dist is None:
+                    reach_dist = min(a.travel_dist for a in (hit or self.agents))
             if newly_seen and first_seen_step is None:
                 first_seen_step = step + 1
             step += 1
@@ -180,7 +218,7 @@ class Episode:
 
             # rewards
             team = (R_STEP + W_EXPLORE * env.team_frontier_reward()
-                    + W_SEMANTIC_TEAM * sum(inf['novel_relevance'] for inf in info) / self.sem_norm
+                    + W_SEMANTIC_TEAM * team_relevance / self.sem_norm
                     + R_TARGET_SEEN * len(newly_seen) + R_TARGET_REACHED * len(newly_reached))
             rewards = []
             for a, inf, db in zip(self.agents, info, d_before):
@@ -219,7 +257,7 @@ class Episode:
             final = self.render(step, last_cells, [a.heading for a in self.agents])
             self.frames += [final] * 4  # hold the final state for a moment
             tag = 'success' if env.done else 'fail'
-            self.metrics['gif'] = make_gif(self.gif_dir, f'{self.episode_id}_{env.map_name}_{self.planner.name}_{tag}', self.frames)
+            self.metrics['gif'] = make_gif(self.gif_dir, f'{self.episode_id}_{env.map_name}_{self.planner.name}_n{self.n_agents}_{tag}', self.frames)
         return self.metrics, data
 
     def _flush_messages(self, step):

@@ -31,7 +31,6 @@ OBJECTS = ['fridge', 'oven', 'sink', 'sofa', 'tv', 'bed', 'wardrobe', 'toilet', 
 N_ROOM_TYPES = len(ROOM_TYPES)
 N_OBJECTS = len(OBJECTS)
 ROOM_INDEX = {name: i for i, name in enumerate(ROOM_TYPES)}
-OBJECT_INDEX = {name: i for i, name in enumerate(OBJECTS)}
 
 # Categories that can be asked as navigation targets (all of them by default).
 TARGET_CATEGORIES = list(range(N_OBJECTS))
@@ -71,12 +70,7 @@ class SemanticMap:
     room_id: np.ndarray  # (H, W) int32, -1 on walls
     room_type: np.ndarray  # (H, W) int8, -1 on walls
     object_map: np.ndarray  # (H, W) int16, 0 = no object, k + 1 = object category k
-    instance_map: np.ndarray  # (H, W) int32, 0 = none, i + 1 = instance i
-    rooms: list = field(default_factory=list)  # dicts: id, type, area
     instances: list = field(default_factory=list)  # dicts: category, room, cells (ys, xs), center (x, y)
-
-    def categories_present(self):
-        return sorted({inst['category'] for inst in self.instances})
 
 
 def segment_rooms(free, opening_size=ROOM_OPENING_SIZE):
@@ -154,7 +148,6 @@ def _candidate_cells(room_mask, blocked, size):
 def place_objects(room_id, room_types, rng):
     h, w = room_id.shape
     object_map = np.zeros((h, w), dtype=np.int16)
-    instance_map = np.zeros((h, w), dtype=np.int32)
     blocked = np.zeros((h, w), dtype=bool)
     instances = []
     for rid, rtype in enumerate(room_types):
@@ -176,13 +169,12 @@ def place_objects(room_id, room_types, rng):
             if ys.size == 0:
                 continue
             object_map[ys, xs] = obj + 1
-            instance_map[ys, xs] = len(instances) + 1
             y_lo, y_hi = max(y0 - 3, 0), min(y0 + size + 3, h)
             x_lo, x_hi = max(x0 - 3, 0), min(x0 + size + 3, w)
             blocked[y_lo:y_hi, x_lo:x_hi] = True
             instances.append({'category': obj, 'room': rid, 'cells': (ys, xs),
                               'center': (float(xs.mean()), float(ys.mean()))})
-    return object_map, instance_map, instances
+    return object_map, instances
 
 
 def generate_semantics(free, rng):
@@ -192,10 +184,8 @@ def generate_semantics(free, rng):
     room_type_map = np.full(room_id.shape, -1, dtype=np.int8)
     valid = room_id >= 0
     room_type_map[valid] = room_types[room_id[valid]]
-    object_map, instance_map, instances = place_objects(room_id, room_types, rng)
-    rooms = [{'id': i, 'type': int(t), 'area': int(np.sum(room_id == i))} for i, t in enumerate(room_types)]
-    return SemanticMap(room_id=room_id, room_type=room_type_map, object_map=object_map,
-                       instance_map=instance_map, rooms=rooms, instances=instances)
+    object_map, instances = place_objects(room_id, room_types, rng)
+    return SemanticMap(room_id=room_id, room_type=room_type_map, object_map=object_map, instances=instances)
 
 
 def relevance_of_room_types(room_types, targets):

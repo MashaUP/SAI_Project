@@ -80,14 +80,11 @@ def lattice_in_window(map_info):
     return np.around(np.vstack([t1.T.ravel(), t2.T.ravel()]).T, 1)
 
 
-def get_updating_node_coords(location, updating_map_info, check_connectivity=True):
+def get_updating_node_coords(location, updating_map_info):
     """Lattice positions that are free (and connected to `location`) in a map window."""
     nodes = lattice_in_window(updating_map_info)
     cells = get_cell_position_from_coords(nodes, updating_map_info).reshape(-1, 2)
-    if check_connectivity:
-        mask_map = get_free_and_connected_map(location, updating_map_info)
-    else:
-        mask_map = updating_map_info.map == FREE
+    mask_map = get_free_and_connected_map(location, updating_map_info)
     keep = mask_map[cells[:, 1], cells[:, 0]]
     return nodes[keep].reshape(-1, 2)
 
@@ -95,15 +92,19 @@ def get_updating_node_coords(location, updating_map_info, check_connectivity=Tru
 # ----------------------------------------------------------------------------------------
 # Frontiers
 # ----------------------------------------------------------------------------------------
-def get_frontier_in_map(map_info):
-    """Free cells with at least 2 (and less than 8) unknown neighbours, down-sampled (MARVEL)."""
+def frontier_mask(map_info):
+    """Boolean map of frontier cells: free with 2 to 7 unknown neighbours (MARVEL)."""
     m = map_info.map
     unknown = np.pad((m == UNKNOWN).astype(np.int8), 1)
     h, w = m.shape
     n_unknown = (unknown[2:, 1:w + 1] + unknown[:h, 1:w + 1] + unknown[1:h + 1, 2:] + unknown[1:h + 1, :w]
                  + unknown[:h, 2:] + unknown[2:, :w] + unknown[2:, 2:] + unknown[:h, :w])
-    is_frontier = (m == FREE) & (n_unknown > 1) & (n_unknown < 8)
-    ys, xs = np.nonzero(is_frontier)
+    return (m == FREE) & (n_unknown > 1) & (n_unknown < 8)
+
+
+def get_frontier_in_map(map_info):
+    """Frontier cells of a map as a set of down-sampled coordinates (MARVEL)."""
+    ys, xs = np.nonzero(frontier_mask(map_info))
     if xs.size == 0:
         return set()
     coords = get_coords_from_cell_position(np.stack((xs, ys), axis=-1), map_info).reshape(-1, 2)
@@ -123,15 +124,6 @@ def frontier_down_sample(data, voxel_size=FRONTIER_CELL_SIZE):
     first[1:] = np.any(voxel_sorted[1:] != voxel_sorted[:-1], axis=1)
     keep = data[order[first]]
     return set(map(tuple, keep))
-
-
-def is_frontier(location, map_info):
-    cell = get_cell_position_from_coords(location, map_info)
-    if map_info.map[cell[1], cell[0]] != FREE:
-        return False
-    window = map_info.map[max(cell[1] - 1, 0):cell[1] + 2, max(cell[0] - 1, 0):cell[0] + 2]
-    n = int(np.sum(window == UNKNOWN))
-    return 1 < n < 8
 
 
 # ----------------------------------------------------------------------------------------
@@ -175,10 +167,6 @@ def check_collision_batch(start, ends, map_info, blocking=(OCCUPIED, UNKNOWN)):
     for b in blocking:
         block |= values == b
     return np.any(block & valid, axis=1)
-
-
-def check_collision(start, end, map_info):
-    return bool(check_collision_batch(start, np.asarray(end).reshape(1, 2), map_info)[0])
 
 
 # ----------------------------------------------------------------------------------------

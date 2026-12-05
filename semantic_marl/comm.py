@@ -45,7 +45,7 @@ class CommChannel:
         self.delay = delay
         self.rng = rng if rng is not None else np.random.default_rng()
         self.queues = defaultdict(list)  # receiver -> [(delivery_step, message)]
-        self.stats = {'messages_sent': 0, 'messages_delivered': 0, 'messages_dropped': 0, 'cells_sent': 0}
+        self.stats = {'messages_sent': 0, 'messages_dropped': 0, 'cells_sent': 0}
 
     def broadcast(self, message, positions):
         """Send `message` to every other robot. `positions` (n, 2) are the true robot positions,
@@ -78,7 +78,6 @@ class CommChannel:
             else:
                 keep.append((due, msg))
         self.queues[receiver] = keep
-        self.stats['messages_delivered'] += len(ready)
         return sorted(ready, key=lambda m: (m.step, m.sender))
 
 
@@ -91,9 +90,10 @@ def resolve_conflicts(own_id, own_location, intents, find_alternative):
 
     Args:
         own_id: id of the robot running the rule.
-        own_location: its current location (unused, kept for clarity of the interface).
-        intents: dict sender -> (intended node coords, travel distance), including own intent.
-        find_alternative: callable(coords, taken_keys) -> alternative coords from own graph.
+        own_location: its current location (the intents of the others carry theirs).
+        intents: dict sender -> (intended node coords, travel distance, sender location), including own intent.
+        find_alternative: callable(coords, taken_keys, sender_location) -> alternative coords. It must
+            return a node the sender can reach in one move (see `rollout.alternative_node`).
     Returns:
         final node coords for `own_id`.
     """
@@ -104,7 +104,8 @@ def resolve_conflicts(own_id, own_location, intents, find_alternative):
         coords = np.asarray(intents[a][0])
         key = (round(float(coords[0]), 1), round(float(coords[1]), 1))
         if key in taken:
-            coords = find_alternative(coords, taken)
+            location = own_location if a == own_id else intents[a][2]
+            coords = find_alternative(coords, taken, location)
             key = (round(float(coords[0]), 1), round(float(coords[1]), 1))
         taken.add(key)
         final[a] = coords

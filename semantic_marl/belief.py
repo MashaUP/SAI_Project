@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from config import FREE, UNKNOWN
+from config import UNKNOWN
 from semantic_marl.utils import MapInfo
 
 
@@ -57,7 +57,6 @@ class LocalBelief:
         self.room = np.full(shape, -1, dtype=np.int8)
         self.obj = np.full(shape, -1, dtype=np.int16)  # -1 unknown, 0 nothing, k + 1 object k
         self.map_info = MapInfo(self.occ, origin_x, origin_y, cell_size)
-        self.version = 0
 
     @property
     def shape(self):
@@ -71,11 +70,7 @@ class LocalBelief:
         self.occ[packet.ys, packet.xs] = packet.occ
         self.room[packet.ys, packet.xs] = packet.room
         self.obj[packet.ys, packet.xs] = packet.obj
-        self.version += 1
         return newly
-
-    def known_free(self):
-        return self.occ == FREE
 
     def target_cells(self, targets):
         """(ys, xs) of known cells that belong to one of the target categories."""
