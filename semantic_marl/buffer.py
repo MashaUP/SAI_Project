@@ -12,7 +12,7 @@ from collections import deque
 import numpy as np
 import torch
 
-from config import K_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES
+from config import CRITIC_CHUNKS, K_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES
 
 OBS_KEYS = ['node_inputs', 'node_padding_mask', 'edge_mask', 'current_index', 'current_edge', 'edge_padding_mask',
             'frontier_distribution', 'heading_visited', 'neighbor_best_headings']
@@ -90,22 +90,45 @@ class ReplayBuffer:
     def extend(self, transitions):
         self.data.extend(transitions)
 
-    def sample(self, batch_size, device, use_gt_critic, use_agent_decoder):
+    def sample(self, batch_size, device, use_gt_critic, use_agent_decoder, chunks=CRITIC_CHUNKS):
+        """Returns obs, next_obs, state, next_state, action, reward, done.
+
+        `state` / `next_state` are `(chunks, inverse)`: critic inputs sorted by graph size and padded per
+        chunk (graphs differ a lot in size, so one padded tensor wastes compute). Run a critic with
+        train.run_critic, which concatenates the chunk outputs and restores the batch order.
+        """
         batch = random.sample(self.data, batch_size)
         obs = collate_observations([tr['obs'] for tr in batch], device, compressed=True)
         next_obs = collate_observations([tr['next_obs'] for tr in batch], device, compressed=True)
         if use_gt_critic:
-            state = collate_observations([tr['gt'] for tr in batch], device, compressed=True,
-                                         best_headings_from=[tr['obs'] for tr in batch])
-            next_state = collate_observations([tr['next_gt'] for tr in batch], device, compressed=True,
-                                              best_headings_from=[tr['next_obs'] for tr in batch])
+            state = self._critic_chunks(batch, 'gt', 'obs', ('agent_idx', 'agent_next_idx'), chunks, device,
+                                        use_agent_decoder)
+            next_state = self._critic_chunks(batch, 'next_gt', 'next_obs', ('next_agent_idx', 'next_agent_next_idx'),
+                                             chunks, device, use_agent_decoder)
         else:
-            state, next_state = list(obs), list(next_obs)
-        if use_agent_decoder:
-            idx = lambda key: torch.tensor(np.array([tr[key] for tr in batch]), dtype=torch.long, device=device).unsqueeze(-1)
-            state += [idx('agent_idx'), idx('agent_next_idx')]
-            next_state += [idx('next_agent_idx'), idx('next_agent_next_idx')]
+            state = self._critic_chunks(batch, 'obs', None, ('agent_idx', 'agent_next_idx'), chunks, device,
+                                        use_agent_decoder)
+            next_state = self._critic_chunks(batch, 'next_obs', None, ('next_agent_idx', 'next_agent_next_idx'),
+                                             chunks, device, use_agent_decoder)
         action = torch.tensor([tr['action'] for tr in batch], dtype=torch.long, device=device).view(-1, 1, 1)
         reward = torch.tensor([tr['reward'] for tr in batch], dtype=torch.float32, device=device).view(-1, 1, 1)
         done = torch.tensor([tr['done'] for tr in batch], dtype=torch.float32, device=device).view(-1, 1, 1)
         return obs, next_obs, state, next_state, action, reward, done
+
+    @staticmethod
+    def _critic_chunks(batch, key, headings_key, agent_keys, chunks, device, use_agent_decoder):
+        """Split the batch into size-sorted chunks (stable sort, so ties keep batch order). One chunk keeps
+        the batch order and is exactly the old unchunked tensor."""
+        perm = np.arange(len(batch))
+        if chunks > 1:
+            perm = np.argsort([tr[key]['n'] for tr in batch], kind='stable')
+        out = []
+        for part in np.array_split(perm, min(chunks, len(batch))):
+            sub = [batch[i] for i in part]
+            args = collate_observations([tr[key] for tr in sub], device, compressed=True,
+                                        best_headings_from=[tr[headings_key] for tr in sub] if headings_key else None)
+            if use_agent_decoder:
+                args += [torch.tensor(np.array([tr[k] for tr in sub]), dtype=torch.long, device=device).unsqueeze(-1)
+                         for k in agent_keys]
+            out.append(args)
+        return out, torch.from_numpy(np.argsort(perm)).to(device)

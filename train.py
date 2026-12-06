@@ -100,14 +100,24 @@ class Runner:
         return data, metrics, {'id': self.worker_id, 'episode': episode_number}
 
 
+def run_critic(q, state):
+    """Run a critic on the size-sorted chunks of ReplayBuffer.sample and restore the batch order."""
+    chunks, inverse = state
+    if len(chunks) == 1:
+        return q(*chunks[0])
+    return torch.cat([q(*c) for c in chunks])[inverse]
+
+
 def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target):
     """One discrete-SAC step on a replay batch. `opts` = (policy, q1, q2, alpha) optimizers.
     Returns the values logged to TensorBoard."""
     policy_opt, q1_opt, q2_opt, alpha_opt = opts
     obs, next_obs, state, next_state, action, reward, done = batch
 
-    with torch.no_grad():
-        q_values = torch.min(q1(*state), q2(*state))
+    # One forward serves the policy loss (detached) and both critic losses: no critic parameter changes
+    # between the two uses, so the old second forward gave exactly the same values.
+    q1_out, q2_out = run_critic(q1, state), run_critic(q2, state)
+    q_values = torch.min(q1_out, q2_out).detach()
     logp = policy(*obs)
     alpha = log_alpha.exp().detach()
     policy_loss = torch.sum(logp.exp().unsqueeze(2) * (alpha * logp.unsqueeze(2) - q_values), dim=1).mean()
@@ -118,17 +128,17 @@ def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, ent
 
     with torch.no_grad():
         next_logp = policy(*next_obs)
-        next_q = torch.min(q1_target(*next_state), q2_target(*next_state))
+        next_q = torch.min(run_critic(q1_target, next_state), run_critic(q2_target, next_state))
         value_next = torch.sum(next_logp.unsqueeze(2).exp() * (next_q - log_alpha.exp() * next_logp.unsqueeze(2)), dim=1).unsqueeze(1)
         target_q = reward + C.GAMMA * (1 - done) * value_next
 
     mse = nn.MSELoss()
-    q1_loss = mse(torch.gather(q1(*state), 1, action), target_q)
+    q1_loss = mse(torch.gather(q1_out, 1, action), target_q)
     q1_opt.zero_grad()
     q1_loss.backward()
     q_grad = torch.nn.utils.clip_grad_norm_(q1.parameters(), max_norm=20000)
     q1_opt.step()
-    q2_loss = mse(torch.gather(q2(*state), 1, action), target_q)
+    q2_loss = mse(torch.gather(q2_out, 1, action), target_q)
     q2_opt.zero_grad()
     q2_loss.backward()
     torch.nn.utils.clip_grad_norm_(q2.parameters(), max_norm=20000)

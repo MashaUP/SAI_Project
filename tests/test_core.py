@@ -25,7 +25,7 @@ from semantic_marl.rollout import Episode, alternative_node  # noqa: E402
 from semantic_marl.semantics import N_OBJECTS, OBJECT_ROOM_PRIOR, generate_semantics  # noqa: E402
 from semantic_marl.sensor import fov_raycast  # noqa: E402
 from semantic_marl.utils import coords_key  # noqa: E402
-from train import sac_update  # noqa: E402
+from train import run_critic, sac_update  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_MAP = os.path.join(ROOT, 'maps', 'test', '1.png')
@@ -148,7 +148,7 @@ def test_training_batch_shapes_and_losses():
     assert logp.shape == (4, K_SIZE * NUM_HEADING_CANDIDATES)
     assert torch.allclose(logp.exp().sum(dim=1), torch.ones(4), atol=1e-4)
     q = QNet(NODE_INPUT_DIM, 32, 36, 3)
-    qv = q(*state)
+    qv = run_critic(q, state)
     assert qv.shape == (4, K_SIZE * NUM_HEADING_CANDIDATES, 1)
     assert torch.isfinite(torch.gather(qv, 1, action)).all()
     # actions are never masked ones
@@ -183,3 +183,44 @@ def test_sac_update_runs_and_changes_parameters():
     after = list(policy.parameters()) + list(q1.parameters()) + [log_alpha]
     assert all(not torch.equal(b, a.detach()) for b, a in zip(before, after) if a.grad is not None and a.grad.abs().sum() > 0)
     assert any(not torch.equal(b, a.detach()) for b, a in zip(before, after))
+
+
+def test_attention_matches_masked_softmax_reference():
+    from semantic_marl.model import MultiHeadAttention
+    torch.manual_seed(0)
+    mha = MultiHeadAttention(32, 4)
+    b, n = 3, 9
+    x = torch.randn(b, n, 32)
+    real = torch.tensor([9, 6, 4])
+    pad = torch.arange(n)[None, :] >= real[:, None]                        # (b, n) True = padded
+    edge = torch.rand(b, n, n) > 0.6                                       # True = no edge
+    edge[:, torch.arange(n), torch.arange(n)] = False                      # every node attends to itself
+
+    out, _ = mha(x, key_padding_mask=pad.unsqueeze(1), attn_mask=edge)
+
+    q, k, v = (torch.einsum('bnd,hde->hbne', x, w) for w in (mha.w_query, mha.w_key, mha.w_value))
+    u = torch.einsum('hbne,hbme->hbnm', q, k) / (mha.key_dim ** 0.5)
+    u = u.masked_fill((edge | pad.unsqueeze(1)).unsqueeze(0), -1e8)
+    heads = torch.einsum('hbnm,hbme->hbne', torch.softmax(u, dim=-1), v)
+    ref = torch.einsum('hbne,hed->bnd', heads, mha.w_out)
+    for i, r in enumerate(real):
+        assert torch.allclose(out[i, :r], ref[i, :r], atol=1e-5)
+
+
+def test_critic_chunking_does_not_change_the_update():
+    torch.manual_seed(0)
+    policy = PolicyNet(NODE_INPUT_DIM, 32, 36)
+    ep = Episode(TEST_MAP, PolicyPlanner(policy), n_agents=2, seed=2, max_steps=6, collect=True)
+    buf = ReplayBuffer(100)
+    buf.extend(ep.run()[1])
+    results = []
+    for chunks in (1, 4):
+        torch.manual_seed(1)
+        pol = PolicyNet(NODE_INPUT_DIM, 32, 36)
+        q1, q2, t1, t2 = (QNet(NODE_INPUT_DIM, 32, 36, 3) for _ in range(4))
+        log_alpha = torch.tensor([-2.0], requires_grad=True)
+        opts = tuple(torch.optim.Adam(p, lr=1e-3) for p in (pol.parameters(), q1.parameters(), q2.parameters(), [log_alpha]))
+        import random
+        random.seed(5)
+        results.append(sac_update(buf.sample(8, 'cpu', True, True, chunks=chunks), pol, q1, q2, t1, t2, opts, log_alpha, 0.1))
+    assert np.allclose(results[0], results[1], atol=1e-5)

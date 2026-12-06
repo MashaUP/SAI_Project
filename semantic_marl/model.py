@@ -1,10 +1,13 @@
 """
 Policy and critic networks. Copied from MARVEL (utils/model.py, MIT license) with no architectural
-change: the semantic information enters through the node features (larger node_dim). Only the
-`!= None` comparison was replaced by `is not None`.
+change: the semantic information enters through the node features (larger node_dim). The only edits are
+`is not None` instead of `!= None` and MultiHeadAttention, which now uses F.scaled_dot_product_attention
+(same maths, same parameters, so MARVEL and older checkpoints load unchanged; about 2x faster on a GPU
+and much lighter in memory than the explicit n x n softmax).
 """
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import math
 
 class SingleHeadAttention(nn.Module):
@@ -73,6 +76,13 @@ class MultiHeadAttention(nn.Module):
             param.data.uniform_(-stdv, stdv)
 
     def forward(self, q, k=None, v=None, key_padding_mask=None, attn_mask=None):
+        """Same maths as MARVEL's masked softmax attention, computed with a fused kernel.
+
+        Masks may be bool/int (1 = masked: `attn_mask` (b, nq, nk), `key_padding_mask` (b, 1, nk) or any
+        shape with b * nk elements) or an already built additive float mask (b, 1, nq, nk) in `attn_mask`
+        (Encoder builds it once for all layers). Masked scores get -1e8 as before. Returns (out, None):
+        the attention weights are no longer materialised and nobody used them.
+        """
         if k is None:
             k = q
         if v is None:
@@ -80,48 +90,35 @@ class MultiHeadAttention(nn.Module):
 
         n_batch, n_key, n_dim = k.size()
         n_query = q.size(1)
-        n_value = v.size(1)
 
-        k_flat = k.contiguous().view(-1, n_dim)
-        v_flat = v.contiguous().view(-1, n_dim)
-        q_flat = q.contiguous().view(-1, n_dim)
-        shape_v = (self.n_heads, n_batch, n_value, -1)
-        shape_k = (self.n_heads, n_batch, n_key, -1)
-        shape_q = (self.n_heads, n_batch, n_query, -1)
+        Q = torch.matmul(q.reshape(-1, n_dim), self.w_query).view(self.n_heads, n_batch, n_query, -1)
+        K = torch.matmul(k.reshape(-1, n_dim), self.w_key).view(self.n_heads, n_batch, n_key, -1)
+        V = torch.matmul(v.reshape(-1, n_dim), self.w_value).view(self.n_heads, n_batch, n_key, -1)
 
-        Q = torch.matmul(q_flat, self.w_query).view(shape_q)
-        K = torch.matmul(k_flat, self.w_key).view(shape_k) 
-        V = torch.matmul(v_flat, self.w_value).view(shape_v)  
-
-        U = self.norm_factor * torch.matmul(Q, K.transpose(2, 3)) 
-
-        if attn_mask is not None:
-            attn_mask = attn_mask.view(1, n_batch, n_query, n_key).expand_as(U)
-
-        if key_padding_mask is not None:
-            key_padding_mask = key_padding_mask.repeat(1, n_query, 1)
-            key_padding_mask = key_padding_mask.view(1, n_batch, n_query, n_key).expand_as(U) 
-
-        if attn_mask is not None and key_padding_mask is not None:
-            mask = (attn_mask + key_padding_mask)
-        elif attn_mask is not None:
+        if attn_mask is not None and attn_mask.is_floating_point():
             mask = attn_mask
-        elif key_padding_mask is not None:
-            mask = key_padding_mask
         else:
-            mask = None
+            mask = build_attention_mask(n_batch, n_query, n_key, key_padding_mask, attn_mask, q.dtype)
 
-        if mask is not None:
-            U = U.masked_fill(mask > 0, -1e8)
-
-        attention = torch.softmax(U, dim=-1)  
-        heads = torch.matmul(attention, V)  
+        heads = F.scaled_dot_product_attention(Q.transpose(0, 1), K.transpose(0, 1), V.transpose(0, 1),
+                                               attn_mask=mask)  # (b, heads, nq, value_dim)
         out = torch.mm(
-            heads.permute(1, 2, 0, 3).reshape(-1, self.n_heads * self.value_dim),
+            heads.permute(0, 2, 1, 3).reshape(-1, self.n_heads * self.value_dim),
             self.w_out.view(-1, self.embedding_dim)
         ).view(-1, n_query, self.embedding_dim)
 
-        return out, attention  
+        return out, None
+
+
+def build_attention_mask(n_batch, n_query, n_key, key_padding_mask, attn_mask, dtype):
+    """Additive float mask (b, 1, nq, nk): -1e8 where either bool/int mask is set, None if there is none."""
+    masked = None
+    if attn_mask is not None:
+        masked = attn_mask.reshape(n_batch, 1, n_query, n_key) > 0
+    if key_padding_mask is not None:
+        padded = key_padding_mask.reshape(n_batch, 1, 1, n_key) > 0
+        masked = padded if masked is None else (masked | padded)
+    return None if masked is None else masked.to(dtype) * -1e8
 
 
 class Normalization(nn.Module):
@@ -184,8 +181,11 @@ class Encoder(nn.Module):
         self.layers = nn.ModuleList(EncoderLayer(embedding_dim, n_head) for i in range(n_layer))
 
     def forward(self, src, key_padding_mask=None, attn_mask=None):
+        # the same mask serves every layer: build it once
+        n_batch, n_nodes, _ = src.shape
+        mask = build_attention_mask(n_batch, n_nodes, n_nodes, key_padding_mask, attn_mask, src.dtype)
         for layer in self.layers:
-            src = layer(src, key_padding_mask=key_padding_mask, attn_mask=attn_mask)
+            src = layer(src, attn_mask=mask)
         return src
 
 
