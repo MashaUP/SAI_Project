@@ -48,7 +48,7 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 | `semantic_marl/planners.py` | `PolicyPlanner`, `NearestFrontierPlanner`, `SemanticFrontierPlanner` |
 | `semantic_marl/rollout.py` | `Episode`: the decision loop, rewards, metrics, training transitions |
 | `semantic_marl/buffer.py` | observation compression, dynamic-padding collate, replay buffer |
-| `semantic_marl/model.py` | MARVEL networks, unchanged |
+| `semantic_marl/model.py` | MARVEL networks; attention via SDPA, same maths and parameters |
 | `train.py` / `evaluate.py` | entry points |
 
 ## Invariants: do not break these
@@ -119,5 +119,8 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 - One decision step with 4 robots costs about 0.1 s on one CPU core (graph updates around every
   teammate, observation building, privileged observation). Rollouts parallelize with Ray workers.
 - The learner pads batches to the largest graph in the batch (not to a fixed size). Critic graphs
-  include all ground-truth nodes (about 250 to 400 nodes).
+  include all ground-truth nodes (about 250 to 400 nodes), so the update is critic-bound: critic
+  inputs are sorted by size and padded per chunk (`CRITIC_CHUNKS`), and one critic forward serves
+  both the policy and the critic losses. One update at batch 256 takes about 1.4 s on a T4.
+- On Colab (2 vCPUs) the rollouts, not the learner, limit the episode rate.
 - PyTorch for RTX 50xx GPUs (sm_120) must be >= 2.7 built with CUDA >= 12.8.
