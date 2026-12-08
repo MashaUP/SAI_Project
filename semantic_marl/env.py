@@ -15,10 +15,10 @@ from scipy.sparse.csgraph import dijkstra
 from skimage import io
 from skimage.measure import block_reduce
 
-from config import (CELL_SIZE, FREE, FRONTIER_CELL_SIZE, NODE_RESOLUTION, NUM_NODE_NEIGHBORS, OCCUPIED,
-                    SUCCESS_DISTANCE, TARGETS_PER_EPISODE, UNKNOWN)
+from config import (CELL_SIZE, FREE, FRONTIER_CELL_SIZE, NODE_RESOLUTION, NUM_NODE_NEIGHBORS, OBJ_FN_PROB, OBJ_FP_PROB,
+                    OCCUPIED, ROOM_NOISE_PROB, SUCCESS_DISTANCE, TARGETS_PER_EPISODE, UNKNOWN)
 from semantic_marl.belief import Packet
-from semantic_marl.semantics import TARGET_CATEGORIES, generate_semantics
+from semantic_marl.semantics import N_OBJECTS, N_ROOM_TYPES, TARGET_CATEGORIES, generate_semantics
 from semantic_marl.sensor import fov_raycast
 from semantic_marl.utils import (MapInfo, check_collision_batch, coords_key, get_cell_position_from_coords,
                                  get_frontier_in_map, get_updating_node_coords, lattice_in_window)
@@ -109,13 +109,18 @@ class GroundTruthGraph:
 
 
 class SemanticEnv:
-    def __init__(self, map_path, n_agents, fov, sensor_range, n_targets=TARGETS_PER_EPISODE, seed=None):
+    def __init__(self, map_path, n_agents, fov, sensor_range, n_targets=TARGETS_PER_EPISODE, seed=None,
+                 room_noise=ROOM_NOISE_PROB, obj_fn=OBJ_FN_PROB, obj_fp=OBJ_FP_PROB):
         # independent random streams: the same seed gives the same building and the same target
         # whatever the team size or the planner
         seq = np.random.SeedSequence(seed)
-        sem_seed, start_seed, target_seed = seq.spawn(3)
+        sem_seed, start_seed, target_seed, noise_seed = seq.spawn(4)
         self.rng = np.random.default_rng(start_seed)
         self.target_rng = np.random.default_rng(target_seed)
+        self.noise_rng = np.random.default_rng(noise_seed)
+        self.room_noise = float(room_noise)
+        self.obj_fn = float(obj_fn)
+        self.obj_fp = float(obj_fp)
         self.map_path = map_path
         self.map_name = os.path.splitext(os.path.basename(map_path))[0]
         self.n_agents = n_agents
@@ -165,8 +170,26 @@ class SemanticEnv:
 
     # ---------------------------------------------------------------------------------- sensing
     def _packet_from_cells(self, ys, xs, step=0):
-        return Packet(ys=ys, xs=xs, occ=self.ground_truth[ys, xs].copy(), room=self.semantics.room_type[ys, xs].copy(),
-                      obj=self.semantics.object_map[ys, xs].copy(), step=step)
+        occ = self.ground_truth[ys, xs].copy()
+        room = self.semantics.room_type[ys, xs].copy()
+        gt_obj = self.semantics.object_map[ys, xs]
+        obj = gt_obj.copy()
+        if len(ys) > 0:
+            if self.room_noise > 0:
+                free = np.nonzero(room >= 0)[0]
+                flip = free[self.noise_rng.random(len(free)) < self.room_noise]
+                if len(flip):
+                    room[flip] = (room[flip] + self.noise_rng.integers(1, N_ROOM_TYPES, size=len(flip))) % N_ROOM_TYPES
+            if self.obj_fn > 0:
+                has_obj = np.nonzero(gt_obj > 0)[0]
+                miss = has_obj[self.noise_rng.random(len(has_obj)) < self.obj_fn]
+                obj[miss] = 0
+            if self.obj_fp > 0:
+                empty_free = np.nonzero((occ == FREE) & (gt_obj == 0))[0]
+                spurious = empty_free[self.noise_rng.random(len(empty_free)) < self.obj_fp]
+                if len(spurious):
+                    obj[spurious] = self.noise_rng.integers(1, N_OBJECTS + 1, size=len(spurious))
+        return Packet(ys=ys, xs=xs, occ=occ, room=room, obj=obj, step=step)
 
     def team_novel(self, packet):
         """Mask (over packet cells) of cells the team has not seen yet."""

@@ -21,7 +21,8 @@ import numpy as np
 
 import config as C
 
-COLUMNS = ['planner', 'n_agents', 'fov', 'sensor_range', 'comm_drop', 'comm_delay', 'comm_range', 'map', 'success', 'spl',
+COLUMNS = ['planner', 'n_agents', 'fov', 'sensor_range', 'comm_drop', 'comm_delay', 'comm_range',
+           'room_noise', 'obj_fn', 'obj_fp', 'semantic_fusion', 'map', 'success', 'spl',
            'steps', 'makespan_dist', 'total_dist', 'reach_dist', 'optimal_dist', 'first_seen_step', 'explored_rate',
            'belief_divergence', 'cells_sent', 'messages_sent', 'targets']
 
@@ -39,6 +40,10 @@ def parse_args():
     p.add_argument('--comm-range', type=float, default=C.COMM_RANGE)
     p.add_argument('--comm-drop', type=float, default=C.COMM_DROP_PROB)
     p.add_argument('--comm-delay', type=int, default=C.COMM_DELAY)
+    p.add_argument('--room-noise', type=float, default=C.ROOM_NOISE_PROB)
+    p.add_argument('--obj-fn', type=float, default=C.OBJ_FN_PROB)
+    p.add_argument('--obj-fp', type=float, default=C.OBJ_FP_PROB)
+    p.add_argument('--no-fusion', action='store_true', help='overwrite noisy packets instead of majority-count fusion')
     p.add_argument('--success-mode', default=C.SUCCESS_MODE, choices=['reach', 'see'])
     p.add_argument('--max-steps', type=int, default=C.MAX_EPISODE_STEP)
     p.add_argument('--stochastic', action='store_true', help='sample policy actions instead of argmax')
@@ -73,13 +78,17 @@ def run_one(job):
     planner_name, map_path, seed, n_agents, a, record = job
     net = _load_policy(a['checkpoint']) if planner_name == 'policy' else None
     planner = make_planner(planner_name, policy_net=net, greedy=not a['stochastic'], rng=np.random.default_rng(seed))
+    semantic_fusion = C.SEMANTIC_FUSION and not a['no_fusion']
     ep = Episode(map_path, planner, n_agents=n_agents, fov=a['fov'], sensor_range=a['sensor_range'], n_targets=a['targets'],
                  comm_range=a['comm_range'], comm_drop=a['comm_drop'], comm_delay=a['comm_delay'],
+                 room_noise=a['room_noise'], obj_fn=a['obj_fn'], obj_fp=a['obj_fp'], semantic_fusion=semantic_fusion,
                  success_mode=a['success_mode'], max_steps=a['max_steps'], seed=seed, record=record,
                  gif_dir=a['gif_dir'], episode_id=seed)
     metrics, _ = ep.run()
     metrics.update({'planner': planner_name, 'n_agents': n_agents, 'fov': a['fov'], 'sensor_range': a['sensor_range'],
-                    'comm_drop': a['comm_drop'], 'comm_delay': a['comm_delay'], 'comm_range': a['comm_range']})
+                    'comm_drop': a['comm_drop'], 'comm_delay': a['comm_delay'], 'comm_range': a['comm_range'],
+                    'room_noise': a['room_noise'], 'obj_fn': a['obj_fn'], 'obj_fp': a['obj_fp'],
+                    'semantic_fusion': semantic_fusion})
     return metrics
 
 

@@ -224,3 +224,37 @@ def test_critic_chunking_does_not_change_the_update():
         random.seed(5)
         results.append(sac_update(buf.sample(8, 'cpu', True, True, chunks=chunks), pol, q1, q2, t1, t2, opts, log_alpha, 0.1))
     assert np.allclose(results[0], results[1], atol=1e-5)
+
+
+def test_belief_fusion_recovers_from_noise():
+    from semantic_marl.belief import LocalBelief, Packet
+    from config import FREE
+    ys, xs = np.array([2, 3]), np.array([2, 3])
+    occ = np.array([FREE, FREE], dtype=np.uint8)
+    clean = Packet(ys, xs, occ, np.array([1, 2], dtype=np.int8), np.array([0, 4], dtype=np.int16))
+    noisy = Packet(ys, xs, occ, np.array([5, 6], dtype=np.int8), np.array([7, 0], dtype=np.int16))
+
+    fused = LocalBelief((6, 6), 0.0, 0.0, 0.4, use_fusion=True)
+    fused.fuse(clean)
+    fused.fuse(clean)
+    fused.fuse(noisy)
+    assert np.array_equal(fused.room[ys, xs], [1, 2])
+    assert np.array_equal(fused.obj[ys, xs], [0, 4])
+
+    plain = LocalBelief((6, 6), 0.0, 0.0, 0.4, use_fusion=False)
+    plain.fuse(clean)
+    plain.fuse(noisy)
+    assert np.array_equal(plain.room[ys, xs], [5, 6])
+    assert np.array_equal(plain.obj[ys, xs], [7, 0])
+
+
+def test_env_semantic_noise_preserves_seed_layout():
+    clean = SemanticEnv(TEST_MAP, n_agents=2, fov=120, sensor_range=10, seed=4)
+    noisy = SemanticEnv(TEST_MAP, n_agents=2, fov=120, sensor_range=10, seed=4, room_noise=0.5, obj_fn=0.5, obj_fp=0.1)
+    assert np.array_equal(clean.ground_truth, noisy.ground_truth)
+    assert clean.targets == noisy.targets
+    assert np.allclose(clean.start_locations, noisy.start_locations)
+    p_clean = clean.sense(clean.start_locations[0], clean.start_headings[0])
+    p_noisy = noisy.sense(noisy.start_locations[0], noisy.start_headings[0])
+    assert np.array_equal(p_clean.ys, p_noisy.ys) and np.array_equal(p_clean.xs, p_noisy.xs)
+    assert not (np.array_equal(p_clean.room, p_noisy.room) and np.array_equal(p_clean.obj, p_noisy.obj))

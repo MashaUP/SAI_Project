@@ -79,6 +79,12 @@ COMM_RANGE = None  # meters, None = unlimited
 COMM_DROP_PROB = 0.0  # probability that a single message is lost
 COMM_DELAY = 0  # delivery delay in decision steps
 
+# Semantic noise (phase 2, E6). Defaults = noise-free.
+ROOM_NOISE_PROB = 0.0  # probability a sensed free cell gets a wrong room label
+OBJ_FN_PROB = 0.0      # probability a sensed object cell is missed (labeled 0)
+OBJ_FP_PROB = 0.0      # probability an empty free cell gets a spurious object label
+SEMANTIC_FUSION = True # fuse noisy packets via per-class majority counts (False = overwrite)
+
 # --------------------------------------------------------------------------------------
 # Reward (NEW). The MARVEL exploration terms are kept but down-weighted.
 # --------------------------------------------------------------------------------------

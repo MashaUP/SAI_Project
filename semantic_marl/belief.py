@@ -15,7 +15,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from config import UNKNOWN
+from config import SEMANTIC_FUSION, UNKNOWN
+from semantic_marl.semantics import N_OBJECTS, N_ROOM_TYPES
 from semantic_marl.utils import MapInfo
 
 
@@ -52,10 +53,14 @@ class Packet:
 
 
 class LocalBelief:
-    def __init__(self, shape, origin_x, origin_y, cell_size):
+    def __init__(self, shape, origin_x, origin_y, cell_size, use_fusion=SEMANTIC_FUSION):
         self.occ = np.full(shape, UNKNOWN, dtype=np.uint8)
         self.room = np.full(shape, -1, dtype=np.int8)
         self.obj = np.full(shape, -1, dtype=np.int16)  # -1 unknown, 0 nothing, k + 1 object k
+        self.use_fusion = use_fusion
+        if use_fusion:
+            self.room_counts = np.zeros((*shape, N_ROOM_TYPES), dtype=np.uint16)
+            self.obj_counts = np.zeros((*shape, N_OBJECTS + 1), dtype=np.uint16)
         self.map_info = MapInfo(self.occ, origin_x, origin_y, cell_size)
 
     @property
@@ -68,8 +73,24 @@ class LocalBelief:
             return 0
         newly = int(np.sum(self.occ[packet.ys, packet.xs] == UNKNOWN))
         self.occ[packet.ys, packet.xs] = packet.occ
-        self.room[packet.ys, packet.xs] = packet.room
-        self.obj[packet.ys, packet.xs] = packet.obj
+        if not self.use_fusion:
+            self.room[packet.ys, packet.xs] = packet.room
+            self.obj[packet.ys, packet.xs] = packet.obj
+            return newly
+
+        free = packet.room >= 0
+        if np.any(free):
+            fy, fx, fr = packet.ys[free], packet.xs[free], packet.room[free]
+            np.add.at(self.room_counts, (fy, fx, fr), 1)
+            self.room[fy, fx] = np.argmax(self.room_counts[fy, fx], axis=-1).astype(np.int8)
+        if np.any(~free):
+            self.room[packet.ys[~free], packet.xs[~free]] = -1
+
+        valid_obj = packet.obj >= 0
+        if np.any(valid_obj):
+            oy, ox, oo = packet.ys[valid_obj], packet.xs[valid_obj], packet.obj[valid_obj]
+            np.add.at(self.obj_counts, (oy, ox, oo), 1)
+            self.obj[oy, ox] = np.argmax(self.obj_counts[oy, ox], axis=-1).astype(np.int16)
         return newly
 
     def target_cells(self, targets):

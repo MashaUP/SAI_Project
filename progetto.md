@@ -49,8 +49,9 @@ All of phase 1 except the actual training run.
 | Training: SAC + privileged critic + attention over the other robots' actions (CTDE, as MARVEL) | done, smoke-tested on CPU | `train.py` |
 | Baselines: nearest frontier and semantic frontier, both decentralized | done, evaluated | `planners.py` |
 | Evaluation script, GIFs, unit tests | done | `evaluate.py`, `tests/` |
-| **Training the policy on the GPU** | **to do** | |
-| Experiments, ablations, report, presentation | to do | |
+| **Training E1 on the GPU** | **done** (4,004 ep, Colab T4) | `scripts/colab_train.ipynb` |
+| Noisy semantics + majority-count fusion (E6) | **done** (implemented + zero-shot) | `env.py`, `belief.py` |
+| **Ablations (E2a, E2b, E4), report, presentation** | **to do** | |
 
 First results (100 test maps, baselines only, ideal channel):
 
@@ -64,9 +65,22 @@ First results (100 test maps, baselines only, ideal channel):
 So the semantic prior already helps a hand-written planner (paired difference: 9.7 fewer steps with
 2 robots, 3.0 with 4). A degraded channel (50% drops, 2-step delay) costs the semantic planner about
 4 steps, and the hand-written coordination rule (frontier claims) saves about 4 steps for both
-planners, but for the semantic one only in about a third of the episodes. The learned policy has to beat the semantic frontier baseline to be
-interesting, and team coordination is where it can make a difference. Details in `README.md` and
-`results/`.
+planners, but for the semantic one only in about a third of the episodes.
+
+E1 (trained 4,004 episodes on Colab T4, 4 robots, ideal channel) beats `semantic` across all 8 zero-shot settings on the 100 test maps (0 failures except E6 without fusion):
+
+| Experiment | `policy` (Succ / SPL / Steps) | `semantic` (Succ / SPL / Steps) |
+|---|---|---|
+| E1 ideal (4 robots) | **1.00 / 0.599 / 14.3** | 1.00 / 0.565 / 17.6 |
+| E3 — 2 robots | **1.00 / 0.552 / 19.7** | 1.00 / 0.523 / 22.5 |
+| E3 — 8 robots | **1.00 / 0.638 / 11.3** | 1.00 / 0.575 / 16.6 |
+| E5 — range 20 m | **1.00 / 0.586 / 15.6** | 1.00 / 0.578 / 17.4 |
+| E5 — drop 50%, delay 2 | **1.00 / 0.523 / 18.9** | 1.00 / 0.517 / 21.2 |
+| E6a — noisy (`0.25/0.25/0.005`) + fusion | **1.00 / 0.567 / 14.9** | 1.00 / 0.511 / 21.3 |
+| E6b — noisy, no fusion | **0.98 / 0.394 / 28.9** | 0.91 / 0.303 / 44.1 |
+| E5 + E6 combined | **1.00 / 0.495 / 18.8** | 1.00 / 0.479 / 22.6 |
+
+Details in `README.md` and `results/`.
 
 ## 3. Plan
 
@@ -78,14 +92,14 @@ interesting, and team coordination is where it can make a difference. Details in
 4. Evaluate a checkpoint every few thousand episodes against the semantic baseline.
 
 ### Step 2: experiments (the core of the report)
-| ID | Question | How |
-|---|---|---|
-| E1 | Does the learned policy beat the baselines? | `evaluate.py --planners policy nearest semantic` on the 100 test maps |
-| E2 | What does the semantic information bring? | retrain with `USE_PRIOR_FEATURES = False`, then also `USE_ROOM_FEATURES = False` |
-| E3 | Does it generalize to other team sizes? | train with 4 robots, test with 2, 4, 8 (`--n-agents 2 4 8`) |
-| E4 | What do the critic tricks bring? | `TRAIN_ALGO` 0 (plain SAC) vs 3 (privileged + attentive critic) |
-| E5 | How much does communication matter? (optional, phase 2) | `--comm-drop`, `--comm-delay`, `--comm-range` at test time, then train with them |
-| E6 | Noisy semantics (optional, phase 2) | wrong room / object labels with some probability + fusion rule |
+| ID | Question | How | Status |
+|---|---|---|---|
+| E1 | Does the learned policy beat the baselines? | `evaluate.py --planners policy nearest semantic` on the 100 test maps | **done** (ep 4004) |
+| E2 | What does the semantic information bring? | retrain with `USE_PRIOR_FEATURES = False`, then also `USE_ROOM_FEATURES = False` | **to do** |
+| E3 | Does it generalize to other team sizes? | train with 4 robots, test with 2, 4, 8 (`--n-agents 2 4 8`) | **done** |
+| E4 | What do the critic tricks bring? | `TRAIN_ALGO` 0 (plain SAC) vs 3 (privileged + attentive critic) | **to do** |
+| E5 | How much does communication matter? (optional, phase 2) | `--comm-drop`, `--comm-delay`, `--comm-range` at test time, then train with them | **zero-shot done** (retrain optional) |
+| E6 | Noisy semantics (optional, phase 2) | wrong room / object labels with some probability + fusion rule | **zero-shot done** (retrain optional) |
 
 ### Step 3: write-up and presentation
 Report: problem, MARVEL recap, what we changed and why (decentralization, semantics, reward),

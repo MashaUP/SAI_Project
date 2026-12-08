@@ -272,12 +272,12 @@ results/                   evaluation CSVs and summaries
 
 Phase 1 (ground truth, synchronized):
 - [x] semantic simulator, decentralized pipeline, baselines, training pipeline
-- [ ] train the policy on the GPU and compare with the baselines
+- [x] train the policy on the GPU and compare with the baselines
 - [ ] ablations: without prior features, without room features, plain SAC critic (`TRAIN_ALGO = 0`)
-- [ ] generalization to other team sizes (train with 4, test with 2 and 8) and other FoV / range
+- [x] generalization to other team sizes (train with 4, test with 2 and 8) and other FoV / range
 
 Phase 2 (optional):
-- [ ] noisy semantics (wrong room or object labels) with a proper fusion rule in `LocalBelief.fuse`
+- [x] noisy semantics (wrong room or object labels) with a proper fusion rule in `LocalBelief.fuse`
 - [ ] lossy, delayed and range-limited communication during training, not only at test time
 - [ ] asynchronous decisions (robots replan when they arrive, not all together)
 - [ ] learn what to communicate (TarMAC-style attention) instead of sending every new cell

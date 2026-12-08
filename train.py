@@ -45,6 +45,10 @@ def parse_args():
     p.add_argument('--comm-range', type=float, default=C.COMM_RANGE)
     p.add_argument('--comm-drop', type=float, default=C.COMM_DROP_PROB)
     p.add_argument('--comm-delay', type=int, default=C.COMM_DELAY)
+    p.add_argument('--room-noise', type=float, default=C.ROOM_NOISE_PROB)
+    p.add_argument('--obj-fn', type=float, default=C.OBJ_FN_PROB)
+    p.add_argument('--obj-fp', type=float, default=C.OBJ_FP_PROB)
+    p.add_argument('--no-fusion', action='store_true', help='overwrite noisy packets instead of majority-count fusion')
     p.add_argument('--batch-size', type=int, default=C.BATCH_SIZE)
     p.add_argument('--min-buffer', type=int, default=C.MINIMUM_BUFFER_SIZE)
     p.add_argument('--replay-size', type=int, default=C.REPLAY_SIZE)
@@ -68,7 +72,8 @@ def parse_args():
 def episode_kwargs(args):
     return dict(n_agents=args.n_agents, fov=args.fov, sensor_range=args.sensor_range, n_targets=args.targets,
                 comm_range=args.comm_range, comm_drop=args.comm_drop, comm_delay=args.comm_delay,
-                max_steps=args.max_steps)
+                room_noise=args.room_noise, obj_fn=args.obj_fn, obj_fp=args.obj_fp,
+                semantic_fusion=C.SEMANTIC_FUSION and not args.no_fusion, max_steps=args.max_steps)
 
 
 def map_list(directory):

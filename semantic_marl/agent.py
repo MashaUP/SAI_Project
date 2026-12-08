@@ -15,8 +15,8 @@ import warnings
 import numpy as np
 import torch
 
-from config import (CELL_SIZE, FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, SUCCESS_DISTANCE,
-                    USE_PRIOR_FEATURES, USE_ROOM_FEATURES, updating_map_size)
+from config import (CELL_SIZE, FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, SEMANTIC_FUSION,
+                    SUCCESS_DISTANCE, USE_PRIOR_FEATURES, USE_ROOM_FEATURES, updating_map_size)
 from semantic_marl.belief import LocalBelief, Packet
 from semantic_marl.comm import Message
 from semantic_marl.node_manager import NodeManager, best_angle_from_distribution
@@ -58,13 +58,13 @@ def angle_to_bin(angle_deg):
 
 
 class Agent:
-    def __init__(self, agent_id, n_agents, env, fov, sensor_range, device='cpu'):
+    def __init__(self, agent_id, n_agents, env, fov, sensor_range, device='cpu', semantic_fusion=SEMANTIC_FUSION):
         self.id = agent_id
         self.n_agents = n_agents
         self.fov = fov
         self.sensor_range = sensor_range
         self.device = device
-        self.belief = LocalBelief(env.shape, env.origin_x, env.origin_y, CELL_SIZE)
+        self.belief = LocalBelief(env.shape, env.origin_x, env.origin_y, CELL_SIZE, use_fusion=semantic_fusion)
         self.nm = NodeManager(fov, sensor_range)
         self.updating_map_size = updating_map_size(sensor_range)
         self.utility_norm = 2 * sensor_range * 3.14 // FRONTIER_CELL_SIZE

@@ -13,7 +13,11 @@ the next viewpoint (neighbouring graph node + heading). Training is CTDE (SAC wi
 centralized critic), as in MARVEL.
 
 Phase 1 (current): ground-truth, noise-free, synchronized observations, ideal channel.
-Phase 2 (optional): noisy and unsynchronized observations, lossy channel.
+Phase 2 (E5/E6): degraded channel (`COMM_RANGE`, `COMM_DROP_PROB`, `COMM_DELAY`) and noisy semantic
+observations (`ROOM_NOISE_PROB`, `OBJ_FN_PROB`, `OBJ_FP_PROB`, `SEMANTIC_FUSION` per-class majority
+count fusion in `LocalBelief.fuse`) are implemented and off by default (`0.0`).
+
+Progress: E1 trained to 4,004 episodes on Colab T4 (`scripts/colab_train.ipynb`) and evaluated on 100 test maps: E1 (`14.3` steps / `0.599` SPL vs `semantic` `17.6` / `0.565`), E3 8-robot scaling (`11.3` / `0.638` vs `16.6` / `0.575`), and zero-shot E5/E6 all beat `semantic`. Remaining: E2a/E2b/E4 training runs, report, presentation.
 
 See `README.md` for the full design and `progetto.md` for the project plan.
 
@@ -27,6 +31,7 @@ bash scripts/smoke_test.sh                     # tests + baselines + tiny traini
 python evaluate.py --planners nearest semantic --n-maps 100          # baselines on the test maps
 python train.py                                # full training (Ray, values in config.py)
 python train.py --workers 0 --smoke            # in-process tiny run, good for debugging
+# scripts/colab_train.ipynb                    # Colab T4 training + Drive checkpointing (--resume)
 python evaluate.py --planners policy semantic --checkpoint runs/sem_marl/model/checkpoint.pth --gifs 3
 tensorboard --logdir runs
 python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
@@ -105,9 +110,11 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   robots and individual terms drive credit assignment. A term that uses the room prior (`relevance_of_room_types`,
   `OBJECT_ROOM_PRIOR`) must be neutralized when `USE_PRIOR_FEATURES = False`, otherwise ablation E2 still
   leaks the prior through the reward (see the novel-area term in `Episode.execute`).
-- **Noisy observations (phase 2)**: perturb the packet in `SemanticEnv._packet_from_cells`
-  (labels, occupancy) and replace the overwrite in `LocalBelief.fuse` with a proper fusion rule
-  (log-odds occupancy, per-class counts for semantics).
+- **Noisy observations (E6, implemented)**: `ROOM_NOISE_PROB`, `OBJ_FN_PROB`, `OBJ_FP_PROB`, and
+  `SEMANTIC_FUSION` in `config.py` (CLI flags `--room-noise`, `--obj-fn`, `--obj-fp`, `--no-fusion`
+  in `train.py` and `evaluate.py`). `SemanticEnv._packet_from_cells` corrupts labels with an
+  independent RNG stream (preserving same-seed layouts) and `LocalBelief.fuse` uses per-class
+  majority counts. Off by default (`0.0`).
 - **Unsynchronized robots (phase 2)**: start from `COMM_DELAY` / `COMM_DROP_PROB`; true asynchrony
   needs robots that decide at different times (an event queue in `Episode.run`).
 - **New planner**: subclass `_FrontierPlanner` or implement `act(agent, obs, aux)` returning
