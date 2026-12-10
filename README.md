@@ -201,6 +201,9 @@ python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1
 # does this machine reproduce results/ episode by episode? (see "Reproducibility" below)
 python scripts/check_platform.py
 
+# every table and figure of the report from results/*.csv and runs/*/tb -> results/analysis/
+python scripts/analyze.py
+
 # phase 2 style tests: lossy channel, limited range, delays, noisy semantics
 python evaluate.py --planners semantic --comm-drop 0.5 --comm-delay 2
 python evaluate.py --planners semantic --comm-range 20
@@ -209,7 +212,9 @@ python evaluate.py --planners semantic --room-noise 0.25 --obj-fn 0.25 --obj-fp 
 
 Useful `train.py` flags: `--workers 0` (no Ray, everything in one process), `--smoke`, `--n-agents`,
 `--targets`, `--comm-drop`, `--comm-delay`, `--comm-range`, `--room-noise`, `--obj-fn`, `--obj-fp`,
-`--no-fusion`, `--no-prior`, `--no-room`, `--train-algo`, `--resume`, `--run-name`. A checkpoint
+`--no-fusion`, `--no-prior`, `--no-room`, `--train-algo`, `--resume`, `--run-name`, `--batch-size`,
+`--gpu-mem-fraction` (cap on PyTorch's GPU memory: on an 8 GB GPU under Windows use `--batch-size 128
+--gpu-mem-fraction 0.8`, otherwise the driver spills into system RAM and training gets ten times slower). A checkpoint
 stores its ablation switches and critic type; `--resume` refuses to continue it with different ones.
 `evaluate.py` writes one row per episode to a CSV plus a markdown summary.
 
@@ -319,10 +324,12 @@ semantic_marl/
   model.py                 MARVEL policy and critic networks
   motion.py, utils.py, plotting.py
 maps/train, maps/test      MARVEL maps
-scripts/                   eval_suite.py (all report settings), check_platform.py, colab_train.ipynb,
-                           bench_update.py, smoke test, semantic map rendering
+scripts/                   eval_suite.py (all report settings), analyze.py (report tables and figures),
+                           check_platform.py, colab_train.ipynb, bench_update.py, smoke test,
+                           semantic map rendering
 tests/                     unit tests
-results/                   evaluation CSVs and summaries (reference platform, see results/README.md)
+results/                   evaluation CSVs and summaries (reference platform, see results/README.md);
+                           results/analysis/ holds the report tables (Markdown, LaTeX) and figures
 runs/                      checkpoints, TensorBoard logs, GIFs (git-ignored), e.g. runs/e1
 ```
 

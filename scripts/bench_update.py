@@ -1,6 +1,7 @@
 """Time one SAC update (sample + sac_update) on a real replay batch, to size a GPU training budget.
 
-Usage, from the repository root: python scripts/bench_update.py [device] [cpu threads]
+Usage, from the repository root: python scripts/bench_update.py [device] [cpu threads] [batch size] [critic chunks]
+e.g. python scripts/bench_update.py cuda 8 128 4 (defaults: cpu, 6, BATCH_SIZE and CRITIC_CHUNKS of config.py)
 """
 import sys
 import time
@@ -17,6 +18,8 @@ from train import Runner, episode_kwargs, map_list, parse_args, sac_update  # no
 
 device = torch.device(sys.argv[1] if len(sys.argv) > 1 else 'cpu')
 torch.set_num_threads(int(sys.argv[2]) if len(sys.argv) > 2 else 6)
+batch_size = int(sys.argv[3]) if len(sys.argv) > 3 else C.BATCH_SIZE
+chunks = int(sys.argv[4]) if len(sys.argv) > 4 else C.CRITIC_CHUNKS
 sys.argv = ['train.py']
 args = parse_args()
 runner = Runner(0, episode_kwargs(args), map_list(C.TRAIN_MAP_DIR), 'runs/bench_gifs', seed=0)
@@ -40,13 +43,13 @@ ent = C.TARGET_ENTROPY_SCALE * (-np.log(1 / C.K_SIZE))
 times_s, times_u = [], []
 for i in range(6):
     t0 = time.time()
-    batch = buffer.sample(C.BATCH_SIZE, device, use_gt, use_agents)
+    batch = buffer.sample(batch_size, device, use_gt, use_agents, chunks=chunks)
     t1 = time.time()
     sac_update(batch, policy, *qs, opts, log_alpha, ent)
     t2 = time.time()
     if i:  # first call includes warm-up
         times_s.append(t1 - t0)
         times_u.append(t2 - t1)
-print(f'batch {C.BATCH_SIZE}, critic chunks {C.CRITIC_CHUNKS}: sample {np.mean(times_s):.2f}s, update {np.mean(times_u):.2f}s on {device}')
+print(f'batch {batch_size}, critic chunks {chunks}: sample {np.mean(times_s):.2f}s, update {np.mean(times_u):.2f}s on {device}')
 if device.type == 'cuda':
     print(f'peak GPU memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GB')

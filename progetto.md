@@ -81,7 +81,10 @@ What it says:
   (4.0 ± 0.7 steps) but are not consistent for the semantic one.
 
 These numbers replace the previous tables, which were measured on the Mac and do not reproduce on
-other platforms (same conclusions, but the 2-robot and 20 m rows are no longer wins). Details and
+other platforms (same conclusions, but the 2-robot and 20 m rows are no longer wins). The E5 + E6
+row uses the same parameters as Luca's run (50% drops, 2-step delay, unlimited range, noise
+0.25 / 0.25 / 0.005, fusion on): there the policy was 3.8 steps faster on the Mac and is 0.4 ± 1.5
+faster here, a reminder of how much one 100-episode evaluation can move in this setting. Details and
 the baseline table in `README.md`.
 
 ## 3. Plan
@@ -114,6 +117,9 @@ Where to train (to decide in the team):
 After each training: `python scripts/eval_suite.py --checkpoint runs/e2a/model/checkpoint.pth --tag e2a
 --only ideal n2 n8` (same for `e2b`, `e4`), on Colab or on a machine where
 `python scripts/check_platform.py` says MATCH. Copy `results/<tag>_*` into the repository.
+Then `python scripts/analyze.py` rebuilds every table and figure of the report in
+`results/analysis/` (paired statistics, Markdown for the README, LaTeX and PDF figures for the
+report; see `results/README.md`). Numbers in the report come only from there.
 
 ### Step 2: experiments (the core of the report)
 | ID | Question | How | Status |
@@ -146,10 +152,7 @@ experiments, discussion, limits. Then email the supervisor to schedule the prese
 To settle inside the team:
 1. Where to train E2a / E2b / E4: Colab (same setup as E1) or the RTX 5070 (faster, then E1 is
    retrained there too). See Step 1.
-2. Luca: the parameters of the old "E5 + E6 combined" row were not written down. The suite now
-   defines it as 50% drops + 2-step delay + noise 0.25 / 0.25 / 0.005 + fusion; change
-   `SETTINGS['comm_noise']` in `scripts/eval_suite.py` if you meant something else.
-3. Luca: the previous 100-map tables were measured on the Mac. They are replaced by the x86 Linux
+2. Luca: the previous 100-map tables were measured on the Mac. They are replaced by the x86 Linux
    ones (see Practical notes); keep evaluating on Colab or on a machine that passes
    `scripts/check_platform.py`.
 

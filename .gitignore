@@ -8,3 +8,4 @@ results/gifs/
 .vscode/
 .idea/
 .conda/
+results/analysis/data/episodes.csv

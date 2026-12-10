@@ -18,6 +18,7 @@ the same platform; `python scripts/check_platform.py` tells whether a machine ma
 | `comm_drop05_delay2.csv` | semantic frontier, 50% message drops and 2-step delay (semantic rows of `e1_drop05_delay2.csv`) |
 | `comm_range20.csv` | semantic frontier, 20 m communication range (semantic rows of `e1_range20.csv`) |
 | `no_claims.csv` | both baselines, frontier claims disabled (`CLAIM_RADIUS < 0`) |
+| `analysis/` | output of `python scripts/analyze.py`: `summary.md` (all tables + key paired comparisons), `tables/*.md` and `*.tex`, `figures/*.pdf` and `*.png`, `appendix.tex` and `figures.tex` for the report, `data/` (tidy CSVs behind the figures) |
 
 Settings of `scripts/eval_suite.py`: `ideal`, `n2` and `n8` (team size), `range20`,
 `drop05_delay2` (50% drops, 2-step delay), `noise_fusion` (room noise 0.25, object false negatives
@@ -33,3 +34,9 @@ python evaluate.py --planners nearest semantic --n-agents 2 4 --n-maps 100 --out
 
 The `no_claims` run sets `semantic_marl.planners.CLAIM_RADIUS = -1` before calling `evaluate.main()`,
 with `multiprocessing.set_start_method('fork')` so the worker processes keep the patch.
+
+Report material: `python scripts/analyze.py` reads every CSV here (a file `<tag>_<setting>.csv` holds
+the policy of `runs/<tag>`) and the TensorBoard logs in `runs/*/tb`, and rewrites `analysis/`. In the
+LaTeX report: `\usepackage{booktabs, graphicx, makecell, adjustbox}`, set
+`\newcommand{\analysisdir}{<path to results/analysis>/}` and `\input{\analysisdir appendix}` (or single
+tables with `\input{\analysisdir tables/ablations}`).

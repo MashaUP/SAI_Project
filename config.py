@@ -117,6 +117,7 @@ LR = 1e-5
 ALPHA_LR = 1e-4
 GAMMA = 0.99
 BATCH_SIZE = 256
+GPU_MEMORY_FRACTION = None  # e.g. 0.8 on 8 GB GPUs under Windows: train.py --gpu-mem-fraction (see train.py)
 CRITIC_CHUNKS = 4  # critic graphs (200-400 nodes) are sorted by size and padded per chunk: less padding, same maths
 REPLAY_SIZE = 10000
 MINIMUM_BUFFER_SIZE = 2000

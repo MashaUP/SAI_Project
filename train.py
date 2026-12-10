@@ -68,6 +68,8 @@ def parse_args():
     p.add_argument('--resume', action='store_true', default=C.LOAD_MODEL)
     p.add_argument('--no-prior', action='store_true', help='ablation E2a: zero the room/target prior features (USE_PRIOR_FEATURES = False)')
     p.add_argument('--no-room', action='store_true', help='ablation E2b, with --no-prior: zero the room one-hot (USE_ROOM_FEATURES = False)')
+    p.add_argument('--gpu-mem-fraction', type=float, default=C.GPU_MEMORY_FRACTION,
+                   help='cap on the share of GPU memory PyTorch may use, e.g. 0.8 on an 8 GB laptop GPU under Windows')
     p.add_argument('--train-algo', type=int, default=C.TRAIN_ALGO, choices=[0, 1, 2, 3],
                    help='critic: 0 plain SAC, 1 + attentive critic, 2 + privileged GT graph, 3 both (E1). E4 uses 0')
     p.add_argument('--cpu', action='store_true', help='force the learner on CPU')
@@ -174,6 +176,24 @@ def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, ent
             policy_grad.item(), q_grad.item(), log_alpha.item(), alpha_loss.item()]
 
 
+def guarded_update(sample, update, tries=3):
+    """One SAC update that survives CUDA out of memory. A batch that happens to hold many large graphs can
+    exceed the GPU memory cap (seen on an 8 GB laptop GPU); the batch is then dropped, the cache freed and
+    another batch drawn. Returns (stats or None, number of dropped batches)."""
+    dropped = 0
+    for _ in range(tries):
+        stats = None
+        try:
+            stats = update(sample())
+        except torch.cuda.OutOfMemoryError:
+            pass  # leave the except block first: its traceback still holds the failed batch and graph
+        if stats is not None:
+            return stats, dropped
+        dropped += 1
+        torch.cuda.empty_cache()
+    return None, dropped
+
+
 def save_checkpoint(ckpt, path):
     """Write to a temporary file first: a Ctrl-C during the write must not destroy the only checkpoint."""
     torch.save(ckpt, path + '.tmp')
@@ -192,6 +212,13 @@ def main():
         os.makedirs(d, exist_ok=True)
 
     device = torch.device('cuda' if (C.USE_GPU_GLOBAL and torch.cuda.is_available() and not args.cpu) else 'cpu')
+    if device.type == 'cuda' and args.gpu_mem_fraction:
+        # Batches have different graph sizes, so PyTorch's cache of GPU blocks keeps growing. Under Windows a
+        # full GPU does not raise an error: the driver moves memory to system RAM and every update gets about
+        # ten times slower. With a cap PyTorch frees and reuses its cache instead. Same maths, same results.
+        gpu_index = device.index if device.index is not None else torch.cuda.current_device()  # the API wants an index
+        torch.cuda.set_per_process_memory_fraction(args.gpu_mem_fraction, gpu_index)
+        print(f'GPU memory capped at {args.gpu_mem_fraction:.0%} of {torch.cuda.get_device_properties(gpu_index).total_memory / 2**30:.1f} GB')
     print(f'Learner on {device}. Node features: {NODE_INPUT_DIM}. Agents: {args.n_agents}. '
           f'Feature flags: {feature_flags()}. TRAIN_ALGO: {args.train_algo}.')
 
@@ -276,6 +303,8 @@ def main():
     buffer = ReplayBuffer(args.replay_size)
     perf = {k: [] for k in METRICS}
     train_log = []
+    update_times = []
+    oom_drops = 0
     updates = 0
     t_start = time.time()
     episodes_done = 0
@@ -293,16 +322,27 @@ def main():
                       f" | buffer {len(buffer)} | {time.time() - t_start:7.0f}s")
 
             if len(buffer) >= args.min_buffer:
+                last_stats = None
                 for _ in range(C.UPDATES_PER_EPISODE):
-                    batch = buffer.sample(args.batch_size, device, use_gt, use_agents)
-                    stats = sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target)
+                    t_update = time.time()
+                    stats, dropped = guarded_update(
+                        lambda: buffer.sample(args.batch_size, device, use_gt, use_agents),
+                        lambda batch: sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target))
+                    if dropped:
+                        oom_drops += dropped
+                        print(f'CUDA out of memory on a batch of large graphs: dropped {dropped} batch(es), {oom_drops} so far')
+                    if stats is None:
+                        continue
+                    update_times.append(time.time() - t_update)  # stats holds .item() values: the GPU is synchronized
+                    last_stats = stats
 
                     updates += 1
                     if updates % C.TARGET_UPDATE_INTERVAL == 0:
                         q1_target.load_state_dict(q1.state_dict())
                         q2_target.load_state_dict(q2.state_dict())
 
-                train_log.append(stats)
+                if last_stats is not None:
+                    train_log.append(last_stats)
                 if args.workers > 0:
                     weights_ref = ray.put(cpu_weights())
 
@@ -311,6 +351,12 @@ def main():
                          'Losses/QGrad', 'Losses/LogAlpha', 'Losses/AlphaLoss']
                 for name, value in zip(names, np.nanmean(np.array(train_log), axis=0)):
                     writer.add_scalar(name, value, episode)
+                if update_times:
+                    writer.add_scalar('Speed/update_seconds', float(np.mean(update_times)), episode)
+                    update_times = []
+                writer.add_scalar('Speed/oom_dropped_batches', oom_drops, episode)
+                if device.type == 'cuda':
+                    writer.add_scalar('Speed/gpu_reserved_gb', torch.cuda.memory_reserved(device) / 2**30, episode)
                 for k in METRICS:
                     vals = np.array(perf[k], dtype=float)
                     if np.any(np.isfinite(vals)):

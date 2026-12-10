@@ -36,6 +36,7 @@ python train.py --run-name e2a --no-prior      # ablations: e2b = --no-prior --n
 python evaluate.py --planners policy semantic --checkpoint runs/e1/model/checkpoint.pth --gifs 3
 python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1   # all report settings
 python scripts/check_platform.py               # does this machine reproduce results/? (15 s)
+python scripts/analyze.py                      # report tables + figures -> results/analysis/ (10 s)
 tensorboard --logdir runs
 python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 ```
@@ -60,6 +61,7 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 | `train.py` / `evaluate.py` | entry points |
 | `scripts/eval_suite.py` | every report setting for one checkpoint, paired table `results/<tag>_suite.md` |
 | `scripts/check_platform.py` | checks that this machine gives the same episodes as `results/` |
+| `scripts/analyze.py` | every report table (Markdown + LaTeX) and figure (PDF + PNG) from `results/*.csv` and `runs/*/tb`, paired statistics |
 
 ## Invariants: do not break these
 
@@ -106,6 +108,10 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   `evaluate.py` comparison and look at a GIF (`--gifs 2`): the simulator is easy to break silently.
 - After a change that alters behaviour, re-run every file in `results/` (commands in
   `results/README.md`) and update the tables in `README.md` and `progetto.md`, or mark the rows stale.
+  Then re-run `python scripts/analyze.py`: the report tables and figures come only from there, never
+  copy numbers by hand. Statistics are paired by episode (bootstrap interval, sign-flip permutation
+  test, Holm per family); a new run tag `<tag>_<setting>.csv` is picked up automatically, add its
+  label and color to `METHODS` in `scripts/analyze.py`.
 - `evaluate.py` uses a process pool; macOS starts workers with spawn, so a module constant patched
   in the parent (e.g. `planners.CLAIM_RADIUS` for `no_claims`) does not reach them. Call
   `multiprocessing.set_start_method('fork')` first, or pass the value as a parameter.
@@ -145,3 +151,9 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   both the policy and the critic losses. One update at batch 256 takes about 1.4 s on a T4.
 - On Colab (2 vCPUs) the rollouts, not the learner, limit the episode rate.
 - PyTorch for RTX 50xx GPUs (sm_120) must be >= 2.7 built with CUDA >= 12.8.
+- Windows does not raise an out-of-memory error when the GPU is full: the driver moves memory to
+  system RAM ("shared GPU memory") and every update gets about ten times slower. Batches have
+  different graph sizes, so PyTorch's block cache grows until that happens. On the RTX 5070 Laptop
+  (8 GB) batch 256 never fits and batch 128 slowed from 0.4 s to 3.5 s per update after ~200
+  episodes. Use `--batch-size 128 --gpu-mem-fraction 0.8` there (0.48 s per update, 6.2 GB stable).
+  TensorBoard logs `Speed/update_seconds` and `Speed/gpu_reserved_gb` to spot it.

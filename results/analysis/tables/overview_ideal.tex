@@ -1,0 +1,23 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Test results, 4 robots, ideal channel (100 test maps)}
+  \label{tab:overview_ideal}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{llrrrrr}
+    \toprule
+    Method & Exp. & \makecell[r]{Success\\{}[95\% CI]} & SPL & Steps & \makecell[r]{Median steps\\{}[IQR]} & \makecell[r]{Team\\{}distance (m)} \\
+    \midrule
+    Full model (RTX 5070 run) & E1 & \makecell[r]{100\%\\\scriptsize [96, 100]} & 0.575 $\pm$ 0.035 & 14.7 $\pm$ 2.3 & \makecell[r]{11\\\scriptsize [7, 18]} & 389 $\pm$ 59 \\
+    No prior & E2a & \makecell[r]{100\%\\\scriptsize [96, 100]} & 0.559 $\pm$ 0.031 & 15.3 $\pm$ 2.4 & \makecell[r]{12\\\scriptsize [7, 20]} & 396 $\pm$ 63 \\
+    No prior, no rooms & E2b & \makecell[r]{100\%\\\scriptsize [96, 100]} & 0.573 $\pm$ 0.033 & 15.2 $\pm$ 2.2 & \makecell[r]{11\\\scriptsize [7, 21]} & 392 $\pm$ 58 \\
+    Plain SAC critic & E4 & \makecell[r]{100\%\\\scriptsize [96, 100]} & 0.624 $\pm$ 0.035 & 14.5 $\pm$ 2.3 & \makecell[r]{11\\\scriptsize [7, 18]} & 372 $\pm$ 58 \\
+    Full model (Colab run) & E1 & \makecell[r]{100\%\\\scriptsize [96, 100]} & 0.592 $\pm$ 0.037 & 14.9 $\pm$ 2.4 & \makecell[r]{12\\\scriptsize [6, 20]} & 397 $\pm$ 65 \\
+    Semantic frontier & - & \makecell[r]{100\%\\\scriptsize [96, 100]} & 0.557 $\pm$ 0.033 & 18.1 $\pm$ 3.0 & \makecell[r]{14\\\scriptsize [8, 23]} & 436 $\pm$ 74 \\
+    Nearest frontier & - & \makecell[r]{100\%\\\scriptsize [96, 100]} & 0.543 $\pm$ 0.029 & 20.2 $\pm$ 3.2 & \makecell[r]{15\\\scriptsize [8, 26]} & 420 $\pm$ 67 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize Mean $\pm$ half-width of the 95\% t interval. Steps: decisions until a robot reaches the target (128 when it fails). Team distance: path length summed over robots.}
+\end{table}

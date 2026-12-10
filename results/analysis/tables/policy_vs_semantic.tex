@@ -1,0 +1,65 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Learned policies against the semantic frontier baseline, paired by episode}
+  \label{tab:policy_vs_semantic}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{llrrrrrr}
+    \toprule
+    Exp. & Setting & \makecell[r]{$\Delta$ steps\\{}[95\% CI]} & p & \makecell[r]{Fewer / equal /\\{}more steps} & \makecell[r]{$\Delta$ SPL\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ success\\{}(pp)} \\
+    \midrule
+    \multicolumn{8}{l}{\textit{Full model (RTX 5070 run)}} \\
+    E1 & Ideal, 4 robots & \makecell[r]{$-$3.4\\\scriptsize [$-$5.2, $-$1.6]} & 0.005 & 65 / 11 / 24\% & \makecell[r]{$+$0.018\\\scriptsize [$-$0.021, $+$0.056]} & 1.000 & 0 \\
+    E1 & 2 robots & \makecell[r]{0.0\\\scriptsize [$-$3.3, $+$3.7]} & 1.000 & 59 / 8 / 33\% & \makecell[r]{$-$0.004\\\scriptsize [$-$0.049, $+$0.040]} & 1.000 & $-$1 \\
+    E1 & 8 robots & \makecell[r]{$-$4.7\\\scriptsize [$-$6.3, $-$3.3]} & 0.002 & 69 / 20 / 11\% & \makecell[r]{$+$0.044\\\scriptsize [$+$0.007, $+$0.080]} & 0.538 & 0 \\
+    E1 & 20 m comm. range & \makecell[r]{$-$1.3\\\scriptsize [$-$3.1, $+$0.5]} & 1.000 & 60 / 12 / 28\% & \makecell[r]{$-$0.012\\\scriptsize [$-$0.050, $+$0.025]} & 1.000 & 0 \\
+    E1 & 50\% drops, 2-step delay & \makecell[r]{$-$1.2\\\scriptsize [$-$3.4, $+$1.1]} & 1.000 & 59 / 7 / 34\% & \makecell[r]{$-$0.008\\\scriptsize [$-$0.047, $+$0.031]} & 1.000 & 0 \\
+    E1 & Noisy semantics, fusion & \makecell[r]{$-$3.9\\\scriptsize [$-$6.0, $-$1.9]} & 0.009 & 54 / 20 / 26\% & \makecell[r]{$+$0.004\\\scriptsize [$-$0.036, $+$0.044]} & 1.000 & 0 \\
+    E1 & Noisy semantics, no fusion & \makecell[r]{$-$19.0\\\scriptsize [$-$25.3, $-$13.1]} & 0.002 & 70 / 11 / 19\% & \makecell[r]{$+$0.104\\\scriptsize [$+$0.059, $+$0.148]} & 0.002 & $+$13 \\
+    E1 & Drops, delay and noise & \makecell[r]{$-$2.6\\\scriptsize [$-$4.8, $-$0.5]} & 0.393 & 52 / 16 / 32\% & \makecell[r]{$+$0.003\\\scriptsize [$-$0.035, $+$0.042]} & 1.000 & 0 \\
+    \midrule
+    \multicolumn{8}{l}{\textit{No prior}} \\
+    E2a & Ideal, 4 robots & \makecell[r]{$-$2.8\\\scriptsize [$-$4.4, $-$1.2]} & 0.017 & 64 / 11 / 25\% & \makecell[r]{$+$0.002\\\scriptsize [$-$0.038, $+$0.041]} & 1.000 & 0 \\
+    E2a & 2 robots & \makecell[r]{$-$2.7\\\scriptsize [$-$4.8, $-$0.6]} & 0.297 & 56 / 16 / 28\% & \makecell[r]{$+$0.020\\\scriptsize [$-$0.018, $+$0.059]} & 1.000 & 0 \\
+    E2a & 8 robots & \makecell[r]{$-$4.8\\\scriptsize [$-$6.4, $-$3.5]} & 0.002 & 68 / 19 / 13\% & \makecell[r]{$+$0.053\\\scriptsize [$+$0.018, $+$0.087]} & 0.109 & 0 \\
+    E2a & 20 m comm. range & \makecell[r]{$-$0.6\\\scriptsize [$-$2.2, $+$1.2]} & 1.000 & 59 / 13 / 28\% & \makecell[r]{$-$0.032\\\scriptsize [$-$0.068, $+$0.004]} & 1.000 & 0 \\
+    E2a & 50\% drops, 2-step delay & \makecell[r]{$+$0.4\\\scriptsize [$-$1.9, $+$2.8]} & 1.000 & 45 / 8 / 47\% & \makecell[r]{$-$0.031\\\scriptsize [$-$0.070, $+$0.008]} & 1.000 & 0 \\
+    E2a & Noisy semantics, fusion & \makecell[r]{$-$4.1\\\scriptsize [$-$6.3, $-$2.0]} & 0.006 & 59 / 19 / 22\% & \makecell[r]{$+$0.012\\\scriptsize [$-$0.030, $+$0.055]} & 1.000 & 0 \\
+    E2a & Noisy semantics, no fusion & \makecell[r]{$-$17.9\\\scriptsize [$-$24.0, $-$12.3]} & 0.002 & 68 / 14 / 18\% & \makecell[r]{$+$0.100\\\scriptsize [$+$0.060, $+$0.139]} & 0.002 & $+$13 \\
+    E2a & Drops, delay and noise & \makecell[r]{$+$0.4\\\scriptsize [$-$2.2, $+$2.9]} & 1.000 & 36 / 18 / 46\% & \makecell[r]{$-$0.033\\\scriptsize [$-$0.068, $+$0.003]} & 1.000 & 0 \\
+    \midrule
+    \multicolumn{8}{l}{\textit{No prior, no rooms}} \\
+    E2b & Ideal, 4 robots & \makecell[r]{$-$2.9\\\scriptsize [$-$4.6, $-$1.3]} & 0.011 & 61 / 17 / 22\% & \makecell[r]{$+$0.016\\\scriptsize [$-$0.019, $+$0.051]} & 1.000 & 0 \\
+    E2b & 2 robots & \makecell[r]{$-$3.2\\\scriptsize [$-$5.3, $-$1.1]} & 0.062 & 64 / 9 / 27\% & \makecell[r]{$+$0.046\\\scriptsize [$+$0.014, $+$0.080]} & 0.164 & 0 \\
+    E2b & 8 robots & \makecell[r]{$-$4.9\\\scriptsize [$-$6.5, $-$3.5]} & 0.002 & 72 / 20 / 8\% & \makecell[r]{$+$0.074\\\scriptsize [$+$0.041, $+$0.106]} & 0.002 & 0 \\
+    E2b & 20 m comm. range & \makecell[r]{$-$0.9\\\scriptsize [$-$2.4, $+$0.7]} & 1.000 & 56 / 21 / 23\% & \makecell[r]{$-$0.007\\\scriptsize [$-$0.038, $+$0.023]} & 1.000 & 0 \\
+    E2b & 50\% drops, 2-step delay & \makecell[r]{$-$0.3\\\scriptsize [$-$2.3, $+$1.7]} & 1.000 & 43 / 19 / 38\% & \makecell[r]{$-$0.015\\\scriptsize [$-$0.051, $+$0.020]} & 1.000 & 0 \\
+    E2b & Noisy semantics, fusion & \makecell[r]{$-$4.7\\\scriptsize [$-$6.8, $-$2.8]} & 0.002 & 60 / 17 / 23\% & \makecell[r]{$+$0.057\\\scriptsize [$+$0.021, $+$0.094]} & 0.081 & 0 \\
+    E2b & Noisy semantics, no fusion & \makecell[r]{$-$10.2\\\scriptsize [$-$17.0, $-$3.7]} & 0.080 & 54 / 15 / 31\% & \makecell[r]{$+$0.042\\\scriptsize [$+$0.001, $+$0.082]} & 1.000 & $+$8 \\
+    E2b & Drops, delay and noise & \makecell[r]{$+$0.1\\\scriptsize [$-$2.5, $+$2.6]} & 1.000 & 37 / 21 / 42\% & \makecell[r]{$-$0.010\\\scriptsize [$-$0.046, $+$0.027]} & 1.000 & 0 \\
+    \midrule
+    \multicolumn{8}{l}{\textit{Plain SAC critic}} \\
+    E4 & Ideal, 4 robots & \makecell[r]{$-$3.6\\\scriptsize [$-$5.1, $-$2.2]} & 0.002 & 69 / 12 / 19\% & \makecell[r]{$+$0.067\\\scriptsize [$+$0.030, $+$0.104]} & 0.022 & 0 \\
+    E4 & 2 robots & \makecell[r]{$-$1.6\\\scriptsize [$-$4.3, $+$1.2]} & 1.000 & 58 / 13 / 29\% & \makecell[r]{$+$0.018\\\scriptsize [$-$0.027, $+$0.062]} & 1.000 & 0 \\
+    E4 & 8 robots & \makecell[r]{$-$5.2\\\scriptsize [$-$6.8, $-$3.8]} & 0.002 & 71 / 19 / 10\% & \makecell[r]{$+$0.086\\\scriptsize [$+$0.050, $+$0.121]} & 0.003 & 0 \\
+    E4 & 20 m comm. range & \makecell[r]{$-$1.5\\\scriptsize [$-$3.0, 0.0]} & 0.740 & 68 / 12 / 20\% & \makecell[r]{$+$0.028\\\scriptsize [$-$0.009, $+$0.065]} & 1.000 & 0 \\
+    E4 & 50\% drops, 2-step delay & \makecell[r]{$-$2.2\\\scriptsize [$-$4.4, $-$0.1]} & 0.734 & 53 / 17 / 30\% & \makecell[r]{$+$0.005\\\scriptsize [$-$0.032, $+$0.043]} & 1.000 & 0 \\
+    E4 & Noisy semantics, fusion & \makecell[r]{$-$6.0\\\scriptsize [$-$7.9, $-$4.2]} & 0.002 & 70 / 11 / 19\% & \makecell[r]{$+$0.081\\\scriptsize [$+$0.048, $+$0.115]} & 0.002 & 0 \\
+    E4 & Noisy semantics, no fusion & \makecell[r]{$-$20.8\\\scriptsize [$-$27.1, $-$14.8]} & 0.002 & 81 / 6 / 13\% & \makecell[r]{$+$0.192\\\scriptsize [$+$0.154, $+$0.230]} & 0.002 & $+$15 \\
+    E4 & Drops, delay and noise & \makecell[r]{$-$1.0\\\scriptsize [$-$3.4, $+$1.4]} & 1.000 & 54 / 14 / 32\% & \makecell[r]{$-$0.005\\\scriptsize [$-$0.043, $+$0.034]} & 1.000 & 0 \\
+    \midrule
+    \multicolumn{8}{l}{\textit{Full model (Colab run)}} \\
+    E1 & Ideal, 4 robots & \makecell[r]{$-$3.1\\\scriptsize [$-$5.2, $-$1.2]} & 0.041 & 70 / 14 / 16\% & \makecell[r]{$+$0.036\\\scriptsize [$-$0.001, $+$0.072]} & 1.000 & 0 \\
+    E1 & 2 robots & \makecell[r]{$-$1.5\\\scriptsize [$-$4.4, $+$1.4]} & 1.000 & 62 / 10 / 28\% & \makecell[r]{$+$0.001\\\scriptsize [$-$0.041, $+$0.043]} & 1.000 & 0 \\
+    E1 & 8 robots & \makecell[r]{$-$5.1\\\scriptsize [$-$6.7, $-$3.7]} & 0.002 & 73 / 18 / 9\% & \makecell[r]{$+$0.066\\\scriptsize [$+$0.030, $+$0.102]} & 0.020 & 0 \\
+    E1 & 20 m comm. range & \makecell[r]{$-$1.1\\\scriptsize [$-$2.9, $+$0.9]} & 1.000 & 60 / 19 / 21\% & \makecell[r]{$+$0.005\\\scriptsize [$-$0.028, $+$0.037]} & 1.000 & 0 \\
+    E1 & 50\% drops, 2-step delay & \makecell[r]{$-$3.1\\\scriptsize [$-$5.4, $-$1.0]} & 0.138 & 60 / 13 / 27\% & \makecell[r]{$+$0.023\\\scriptsize [$-$0.017, $+$0.063]} & 1.000 & 0 \\
+    E1 & Noisy semantics, fusion & \makecell[r]{$-$5.2\\\scriptsize [$-$7.3, $-$3.2]} & 0.002 & 66 / 12 / 22\% & \makecell[r]{$+$0.038\\\scriptsize [0.000, $+$0.076]} & 1.000 & 0 \\
+    E1 & Noisy semantics, no fusion & \makecell[r]{$-$18.3\\\scriptsize [$-$24.9, $-$12.1]} & 0.002 & 71 / 7 / 22\% & \makecell[r]{$+$0.098\\\scriptsize [$+$0.055, $+$0.141]} & 0.003 & $+$13 \\
+    E1 & Drops, delay and noise & \makecell[r]{$-$0.4\\\scriptsize [$-$3.3, $+$2.6]} & 1.000 & 49 / 15 / 36\% & \makecell[r]{$-$0.018\\\scriptsize [$-$0.057, $+$0.022]} & 1.000 & 0 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize $\Delta$ = policy - semantic frontier on the same episode, 95\% bootstrap interval. p: sign-flip permutation test on the mean, Holm-corrected over all policy vs semantic comparisons. Fewer / equal / more: share of episodes in which the policy needs fewer, as many or more steps.}
+\end{table}
