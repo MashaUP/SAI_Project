@@ -12,11 +12,22 @@ for Windows). Usage:
     python train.py                       # full training with the values in config.py
     python train.py --workers 4           # fewer parallel workers
     python train.py --smoke               # 2-3 minute end-to-end check on CPU
+    python train.py --run-name e2a --no-prior            # ablation E2a
+    python train.py --run-name e2b --no-prior --no-room  # ablation E2b
+    python train.py --run-name e4 --train-algo 0         # ablation E4 (plain SAC critic)
 """
 import argparse
 import os
 import random
+import sys
 import time
+
+# The ablation switches are module constants that every module, and every Ray worker, reads when it
+# imports config. The CLI flags therefore become environment variables before anything imports config.
+if '--no-prior' in sys.argv:
+    os.environ['SEMMARL_USE_PRIOR'] = '0'
+if '--no-room' in sys.argv:
+    os.environ['SEMMARL_USE_ROOM'] = '0'
 
 import numpy as np
 import torch
@@ -55,6 +66,10 @@ def parse_args():
     p.add_argument('--lr', type=float, default=C.LR)
     p.add_argument('--max-steps', type=int, default=C.MAX_EPISODE_STEP)
     p.add_argument('--resume', action='store_true', default=C.LOAD_MODEL)
+    p.add_argument('--no-prior', action='store_true', help='ablation E2a: zero the room/target prior features (USE_PRIOR_FEATURES = False)')
+    p.add_argument('--no-room', action='store_true', help='ablation E2b, with --no-prior: zero the room one-hot (USE_ROOM_FEATURES = False)')
+    p.add_argument('--train-algo', type=int, default=C.TRAIN_ALGO, choices=[0, 1, 2, 3],
+                   help='critic: 0 plain SAC, 1 + attentive critic, 2 + privileged GT graph, 3 both (E1). E4 uses 0')
     p.add_argument('--cpu', action='store_true', help='force the learner on CPU')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--smoke', action='store_true', help='tiny end-to-end run to check the pipeline')
@@ -102,7 +117,7 @@ class Runner:
         episode = Episode(map_path, PolicyPlanner(self.net, greedy=False), seed=episode_number, collect=True,
                           record=record, gif_dir=self.gif_dir, device=self.device, episode_id=episode_number, **self.kwargs)
         metrics, data = episode.run()
-        return data, metrics, {'id': self.worker_id, 'episode': episode_number}
+        return data, metrics, {'id': self.worker_id, 'episode': episode_number, 'feature_flags': feature_flags()}
 
 
 def run_critic(q, state):
@@ -177,15 +192,16 @@ def main():
         os.makedirs(d, exist_ok=True)
 
     device = torch.device('cuda' if (C.USE_GPU_GLOBAL and torch.cuda.is_available() and not args.cpu) else 'cpu')
-    print(f'Learner on {device}. Node features: {NODE_INPUT_DIM}. Agents: {args.n_agents}.')
+    print(f'Learner on {device}. Node features: {NODE_INPUT_DIM}. Agents: {args.n_agents}. '
+          f'Feature flags: {feature_flags()}. TRAIN_ALGO: {args.train_algo}.')
 
-    use_gt = C.TRAIN_ALGO in (2, 3)
-    use_agents = C.TRAIN_ALGO in (1, 3)
+    use_gt = args.train_algo in (2, 3)
+    use_agents = args.train_algo in (1, 3)
     policy = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN).to(device)
-    q1 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
-    q2 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
-    q1_target = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
-    q2_target = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, C.TRAIN_ALGO).to(device)
+    q1 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, args.train_algo).to(device)
+    q2 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, args.train_algo).to(device)
+    q1_target = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, args.train_algo).to(device)
+    q2_target = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, args.train_algo).to(device)
     log_alpha = torch.tensor([-2.0], device=device, requires_grad=True)
     policy_opt = optim.Adam(policy.parameters(), lr=args.lr)
     q1_opt = optim.Adam(q1.parameters(), lr=args.lr)
@@ -198,6 +214,9 @@ def main():
     if args.resume and os.path.exists(f'{model_dir}/checkpoint.pth'):
         ckpt = torch.load(f'{model_dir}/checkpoint.pth', map_location=device)
         check_feature_flags(ckpt, f'{model_dir}/checkpoint.pth')
+        if ckpt.get('train_algo', 3) != args.train_algo:  # checkpoints older than this key were all TRAIN_ALGO 3
+            raise ValueError(f"{model_dir}/checkpoint.pth was trained with TRAIN_ALGO {ckpt.get('train_algo', 3)}, "
+                             f'not {args.train_algo}: use the same --train-algo or another --run-name')
         policy.load_state_dict(ckpt['policy_model'])
         q1.load_state_dict(ckpt['q_net1_model'])
         q2.load_state_dict(ckpt['q_net2_model'])
@@ -227,7 +246,9 @@ def main():
     # ------------------------------------------------------------------ rollout workers
     if args.workers > 0:
         import ray
-        ray.init(ignore_reinit_error=True)
+        # pass the ablation switches explicitly: workers must build the same observations as the learner
+        env_vars = {k: os.environ[k] for k in ('SEMMARL_USE_PRIOR', 'SEMMARL_USE_ROOM') if k in os.environ}
+        ray.init(ignore_reinit_error=True, runtime_env={'env_vars': env_vars} if env_vars else None)
         RemoteRunner = ray.remote(num_cpus=1)(Runner)
         runners = [RemoteRunner.remote(i, kwargs, maps, gif_dir, seed=args.seed) for i in range(args.workers)]
         weights_ref = ray.put(cpu_weights())
@@ -262,6 +283,8 @@ def main():
         while episodes_done < args.episodes:
             results = next_results()
             for data, metrics, info in results:
+                if info['feature_flags'] != feature_flags():
+                    raise RuntimeError(f"worker built observations with {info['feature_flags']}, learner has {feature_flags()}")
                 buffer.extend(data)
                 episodes_done += 1
                 for k in METRICS:
@@ -302,7 +325,7 @@ def main():
                         'log_alpha': log_alpha.detach().cpu(), 'policy_optimizer': policy_opt.state_dict(),
                         'q_net1_optimizer': q1_opt.state_dict(), 'q_net2_optimizer': q2_opt.state_dict(),
                         'log_alpha_optimizer': alpha_opt.state_dict(), 'episode': episode, 'node_input_dim': NODE_INPUT_DIM,
-                        'feature_flags': feature_flags()}
+                        'feature_flags': feature_flags(), 'train_algo': args.train_algo}
                 save_checkpoint(ckpt, f'{model_dir}/checkpoint.pth')
                 print(f'saved checkpoint at episode {episode} ({updates} updates)')
     except KeyboardInterrupt:

@@ -17,7 +17,7 @@ Phase 2 (E5/E6): degraded channel (`COMM_RANGE`, `COMM_DROP_PROB`, `COMM_DELAY`)
 observations (`ROOM_NOISE_PROB`, `OBJ_FN_PROB`, `OBJ_FP_PROB`, `SEMANTIC_FUSION` per-class majority
 count fusion in `LocalBelief.fuse`) are implemented and off by default (`0.0`).
 
-Progress: E1 trained to 4,004 episodes on Colab T4 (`scripts/colab_train.ipynb`) and evaluated on 100 test maps: E1 (`14.3` steps / `0.599` SPL vs `semantic` `17.6` / `0.565`), E3 8-robot scaling (`11.3` / `0.638` vs `16.6` / `0.575`), and zero-shot E5/E6 all beat `semantic`. Remaining: E2a/E2b/E4 training runs, report, presentation.
+Progress: E1 trained to 4,004 episodes on Colab T4 (`scripts/colab_train.ipynb`, two sessions of about 5 h); the checkpoint lives in `runs/e1/` (git-ignored, also on the team Drive). Its full evaluation suite (E1, E3 2/8 robots, E5, E6, E5+E6) is in `results/e1_*.csv` and `results/e1_suite.md`, measured on the x86-64 Linux reference (see Reproducibility). Remaining: E2a / E2b / E4 training runs (`--no-prior`, `--no-prior --no-room`, `--train-algo 0`), their suites, report, presentation.
 
 See `README.md` for the full design and `progetto.md` for the project plan.
 
@@ -31,8 +31,11 @@ bash scripts/smoke_test.sh                     # tests + baselines + tiny traini
 python evaluate.py --planners nearest semantic --n-maps 100          # baselines on the test maps
 python train.py                                # full training (Ray, values in config.py)
 python train.py --workers 0 --smoke            # in-process tiny run, good for debugging
+python train.py --run-name e2a --no-prior      # ablations: e2b = --no-prior --no-room, e4 = --train-algo 0
 # scripts/colab_train.ipynb                    # Colab T4 training + Drive checkpointing (--resume)
-python evaluate.py --planners policy semantic --checkpoint runs/sem_marl/model/checkpoint.pth --gifs 3
+python evaluate.py --planners policy semantic --checkpoint runs/e1/model/checkpoint.pth --gifs 3
+python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1   # all report settings
+python scripts/check_platform.py               # does this machine reproduce results/? (15 s)
 tensorboard --logdir runs
 python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 ```
@@ -55,6 +58,8 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 | `semantic_marl/buffer.py` | observation compression, dynamic-padding collate, replay buffer |
 | `semantic_marl/model.py` | MARVEL networks; attention via SDPA, same maths and parameters |
 | `train.py` / `evaluate.py` | entry points |
+| `scripts/eval_suite.py` | every report setting for one checkpoint, paired table `results/<tag>_suite.md` |
+| `scripts/check_platform.py` | checks that this machine gives the same episodes as `results/` |
 
 ## Invariants: do not break these
 
@@ -70,7 +75,10 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
    `NODE_INPUT_DIM`, `privileged.py`, the README feature table and the tests. The ablation flags
    (`USE_PRIOR_FEATURES`, `USE_ROOM_FEATURES`) zero columns without changing the size, so they are
    saved in the checkpoint and `check_feature_flags` refuses a mismatch; a new flag of that kind goes
-   in `feature_flags` too.
+   in `feature_flags` too. Set them with `train.py --no-prior / --no-room` (environment variables
+   `SEMMARL_USE_PRIOR` / `SEMMARL_USE_ROOM`, read by `config.py` in every process, Ray workers
+   included), never by editing `config.py`; `evaluate.py` applies the ones stored in the checkpoint.
+   The critic type (`--train-algo`) is stored as `train_algo` and checked on `--resume` too.
 3. **Node order.** In the critic observation the robot's own graph nodes come first, in the same
    order as in the policy observation, so current node, neighbours and other robots' indices are
    valid for both networks. Keep it that way.
@@ -102,6 +110,12 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   in the parent (e.g. `planners.CLAIM_RADIUS` for `no_claims`) does not reach them. Call
   `multiprocessing.set_start_method('fork')` first, or pass the value as a parameter.
 - Do not commit `runs/` or GIFs (see `.gitignore`). Commit only small result CSVs and summaries.
+  A run folder downloaded from Drive goes to `runs/<run name>/`, never to the repository root.
+- **Reproducibility across platforms.** Episodes are deterministic on one platform but not across
+  platforms: the same commit gave different episodes on macOS (ARM) and on x86-64 Linux (ray rounding
+  and score ties flip on tiny floating-point differences, then the whole episode changes). Everything
+  in `results/` is measured on x86-64 Linux, which matches Colab exactly. Compare only numbers measured
+  on the same platform; `python scripts/check_platform.py` tells whether a machine matches.
 
 ## Recipes
 

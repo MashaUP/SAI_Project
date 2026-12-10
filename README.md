@@ -10,7 +10,7 @@ graph-attention MARL planner for multi-robot exploration with constrained FoV, f
 to cooperative semantic search with an explicit decentralized communication layer.
 
 Elective in AI project, DIAG, Sapienza University of Rome.
-<!-- Authors: Andrea Masciarelli, add teammate -->
+Authors: Andrea Masciarelli, Luca Zualdi.
 
 ![episode](docs/media/episode_semantic.gif)
 
@@ -185,19 +185,32 @@ bash scripts/smoke_test.sh
 python evaluate.py --planners nearest semantic --n-agents 2 4 --n-maps 100
 
 # training (set NUM_META_AGENT in config.py to about the number of CPU cores minus 2)
-python train.py
+python train.py --run-name e1                         # E1, full model
+python train.py --run-name e2a --no-prior             # E2a, no room/target prior features
+python train.py --run-name e2b --no-prior --no-room   # E2b, also no room one-hot
+python train.py --run-name e4 --train-algo 0          # E4, plain SAC critic
 tensorboard --logdir runs
 
 # evaluate a checkpoint against the baselines and save a few GIFs
-python evaluate.py --planners policy semantic nearest --checkpoint runs/sem_marl/model/checkpoint.pth --gifs 3
+# (evaluate.py applies the ablation switches stored in the checkpoint, config.py is not edited)
+python evaluate.py --planners policy semantic nearest --checkpoint runs/e1/model/checkpoint.pth --gifs 3
 
-# phase 2 style tests: lossy channel, limited range, delays
+# the whole E1 / E3 / E5 / E6 table for one checkpoint: results/<tag>_<setting>.csv + results/<tag>_suite.md
+python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1
+
+# does this machine reproduce results/ episode by episode? (see "Reproducibility" below)
+python scripts/check_platform.py
+
+# phase 2 style tests: lossy channel, limited range, delays, noisy semantics
 python evaluate.py --planners semantic --comm-drop 0.5 --comm-delay 2
 python evaluate.py --planners semantic --comm-range 20
+python evaluate.py --planners semantic --room-noise 0.25 --obj-fn 0.25 --obj-fp 0.005
 ```
 
 Useful `train.py` flags: `--workers 0` (no Ray, everything in one process), `--smoke`, `--n-agents`,
-`--targets`, `--comm-drop`, `--comm-delay`, `--comm-range`, `--resume`, `--run-name`.
+`--targets`, `--comm-drop`, `--comm-delay`, `--comm-range`, `--room-noise`, `--obj-fn`, `--obj-fp`,
+`--no-fusion`, `--no-prior`, `--no-room`, `--train-algo`, `--resume`, `--run-name`. A checkpoint
+stores its ablation switches and critic type; `--resume` refuses to continue it with different ones.
 `evaluate.py` writes one row per episode to a CSV plus a markdown summary.
 
 Metrics: success rate, SPL (success weighted by the ratio between the shortest start-to-goal path
@@ -208,39 +221,82 @@ volume.
 
 ## Results so far
 
-Heuristic baselines on the 100 MARVEL test maps (same building, target and start poses for every
-planner; 120 deg FoV, 10 m range, ideal channel unless stated). No trained policy yet: training is
-meant to run on the GPU machine.
+All numbers: 100 MARVEL test maps, same building, target and start poses for every planner, 120 deg
+FoV, 10 m range, 4 robots and ideal channel unless stated, measured on the x86-64 Linux reference
+platform (see [Reproducibility](#reproducibility)). Means are over episodes; differences between
+two planners are paired per episode and reported as mean ± standard error.
+
+### Learned policy (E1)
+
+E1 was trained for 4,004 episodes on a Colab T4 (two sessions of about 5 h), with 4 robots and an
+ideal channel. Every setting except the first is zero-shot: the same checkpoint, never trained there.
+Columns: success / SPL / decision steps, then the paired difference in steps (negative = the policy
+is faster) and the share of episodes where the policy needs fewer or more steps.
+
+| setting | policy (success / SPL / steps) | semantic (success / SPL / steps) | paired steps, policy - semantic | policy fewer steps | policy more steps |
+|---|---|---|---|---|---|
+| E1, 4 robots | 1.00 / 0.592 / 14.9 | 1.00 / 0.557 / 18.1 | -3.1 ± 1.0 | 70% | 16% |
+| E3, 2 robots | 1.00 / 0.522 / 21.0 | 1.00 / 0.521 / 22.5 | -1.5 ± 1.5 | 62% | 28% |
+| E3, 8 robots | 1.00 / 0.641 / 11.6 | 1.00 / 0.575 / 16.6 | -5.1 ± 0.8 | 73% | 9% |
+| E5, 20 m range | 1.00 / 0.591 / 15.5 | 1.00 / 0.586 / 16.6 | -1.1 ± 1.0 | 60% | 21% |
+| E5, 50% drops + 2-step delay | 1.00 / 0.541 / 17.7 | 1.00 / 0.518 / 20.8 | -3.1 ± 1.1 | 60% | 27% |
+| E6a, noisy semantics + fusion | 1.00 / 0.555 / 15.3 | 1.00 / 0.517 / 20.5 | -5.2 ± 1.1 | 66% | 22% |
+| E6b, noisy semantics, no fusion | 0.98 / 0.389 / 27.2 | 0.85 / 0.291 / 45.5 | -18.3 ± 3.2 | 71% | 22% |
+| E5 + E6, drops + delay + noise + fusion | 1.00 / 0.479 / 20.9 | 1.00 / 0.497 / 21.4 | -0.4 ± 1.5 | 49% | 36% |
+
+- In the training setting the policy needs 3.1 ± 1.0 fewer steps than the semantic frontier
+  baseline (fewer in 70% of the episodes, more in 16%), with SPL 0.592 against 0.557.
+- Team size: the gain grows with 8 robots (5.1 ± 0.8 fewer steps, SPL 0.641 against 0.575) but is not
+  significant with 2 robots (1.5 ± 1.5). The policy seems to have learned mostly how to spread a
+  team, which matters more when the team is large.
+- Channel and noise: the policy stays ahead with 50% drops and a 2-step delay (3.1 ± 1.1) and with
+  noisy labels plus fusion (5.2 ± 1.1). Without fusion both planners degrade, the baseline much more
+  (success 0.85 against 0.98, 18.3 ± 3.2 more steps). With a 20 m range (1.1 ± 1.0) and with drops,
+  delay and noise together (0.4 ± 1.5, SPL even slightly lower) there is no significant difference.
+  Training under these conditions (E5 / E6 retraining) is the obvious next experiment.
+- Training: success reaches 100% after about 1,000 episodes and steps and makespan are flat after
+  about 500, but SPL is still slowly rising and the entropy still decreasing at 4,004 episodes.
+
+![E1 training curves](docs/media/e1_training.png)
+
+### Heuristic baselines
 
 | planner | robots | channel | success | SPL | steps | makespan (m) | first seen (step) |
 |---|---|---|---|---|---|---|---|
-| nearest frontier | 2 | ideal | 1.00 | 0.465 | 32.2 ± 28.1 | 156.6 ± 135.9 | 30.8 ± 28.1 |
-| semantic frontier | 2 | ideal | 1.00 | 0.523 | 22.5 ± 18.5 | 136.3 ± 113.2 | 21.7 ± 18.5 |
-| nearest frontier | 4 | ideal | 1.00 | 0.534 | 20.6 ± 16.8 | 121.7 ± 102.5 | 19.6 ± 16.9 |
-| semantic frontier | 4 | ideal | 1.00 | 0.565 | 17.6 ± 14.4 | 117.8 ± 97.0 | 16.5 ± 14.4 |
-| semantic frontier | 4 | 50% drops, 2-step delay | 1.00 | 0.517 | 21.2 ± 16.9 | 130.1 ± 106.0 | 20.2 ± 17.1 |
-| semantic frontier | 4 | 20 m range | 1.00 | 0.578 | 17.4 ± 15.3 | 113.0 ± 98.7 | 16.3 ± 15.4 |
-| nearest frontier, no claims | 4 | ideal | 1.00 | 0.507 | 24.3 ± 18.6 | 126.5 ± 95.6 | 22.9 ± 18.2 |
-| semantic frontier, no claims | 4 | ideal | 1.00 | 0.554 | 21.4 ± 20.7 | 127.9 ± 121.4 | 20.4 ± 20.7 |
+| nearest frontier | 2 | ideal | 1.00 | 0.471 | 31.6 ± 26.9 | 152.5 ± 126.9 | 30.7 ± 27.0 |
+| semantic frontier | 2 | ideal | 1.00 | 0.521 | 22.5 ± 18.5 | 136.9 ± 114.1 | 21.7 ± 18.6 |
+| nearest frontier | 4 | ideal | 1.00 | 0.543 | 20.2 ± 16.0 | 118.8 ± 94.9 | 18.9 ± 16.0 |
+| semantic frontier | 4 | ideal | 1.00 | 0.557 | 18.1 ± 15.1 | 119.6 ± 100.1 | 17.1 ± 15.2 |
+| semantic frontier | 4 | 50% drops, 2-step delay | 1.00 | 0.518 | 20.8 ± 17.5 | 128.3 ± 109.9 | 20.0 ± 17.8 |
+| semantic frontier | 4 | 20 m range | 1.00 | 0.586 | 16.6 ± 13.3 | 107.9 ± 86.0 | 15.7 ± 13.4 |
+| nearest frontier, no claims | 4 | ideal | 1.00 | 0.506 | 24.2 ± 18.6 | 124.7 ± 95.6 | 23.2 ± 18.6 |
+| semantic frontier, no claims | 4 | ideal | 1.00 | 0.561 | 20.7 ± 18.8 | 125.2 ± 113.9 | 19.7 ± 18.8 |
 
-Values are mean ± standard deviation over episodes. Since every planner runs the same 100
-episodes, differences are measured per episode (paired) and reported as mean ± standard error:
+- The semantic prior helps the hand-written planner: 9.0 ± 1.6 fewer steps with two robots (better
+  in 75% of the episodes) and 2.1 ± 0.8 with four (better in 56%, worse in 31%). Makespan changes
+  less, because the semantic planner accepts longer moves towards promising rooms.
+- Communication: 50% message drops and a 2-step delay cost the semantic planner 2.7 ± 1.0 steps. A
+  20 m range limit makes it slightly faster (1.5 ± 0.6 fewer steps), consistent with the next point:
+  fewer claims received means fewer detours.
+- The coordination rule (a robot avoids frontiers within 10 m of the goal claimed by a lower-id
+  teammate) saves 4.0 ± 0.7 steps for the nearest-frontier planner (helps in 66% of the episodes),
+  but is not consistent for the semantic one: 2.6 ± 1.4 steps on average, helping in 38% of the
+  episodes and hurting in 44%. Deciding who goes to which promising room is exactly where a learned
+  decentralized policy can do better than a hand-written rule.
 
-- The semantic prior helps: 9.7 ± 1.6 fewer steps with two robots (better in 75% of the episodes)
-  and 3.0 ± 0.7 fewer with four (58%). Makespan changes less, because the semantic planner accepts longer
-  moves towards promising rooms, and the SPL gain is only clear with two robots.
-- Communication matters: with 50% message drops and a 2-step delay the semantic planner needs
-  3.6 ± 0.9 more steps. A 20 m range limit made no significant difference (-0.3 ± 0.6 steps), probably
-  because at the start the robots are close to each other and later the shared frontiers matter less.
-- The simple coordination rule (a robot avoids frontiers within 10 m of the goal claimed by a
-  lower-id teammate) is worth 3.7 ± 0.8 steps for the nearest-frontier planner and 3.8 ± 1.6 for the
-  semantic one, but for the semantic planner it is not consistent: it helps in only 36% of the episodes
-  and the spread is large. A learned decentralized policy can do better by deciding who goes to which
-  promising room instead of only keeping robots apart.
+### Reproducibility
 
-All rows were measured after the conflict-resolution, SPL and team-reward fixes.
+Episodes are deterministic on one platform, but not across platforms. The same commit gives the
+same episodes on this machine and on Colab (x86-64 Linux, Xeon with AVX-512), but different
+episodes on macOS (ARM): only 37 of 100 semantic-baseline episodes were identical. Tiny
+floating-point differences (ray rounding, ties between scores) change one decision and then the
+rest of the episode. Means move by about one step, so the conclusions hold, but numbers from
+different platforms must not be compared or mixed in one table. Everything in `results/` comes from
+the reference platform; `python scripts/check_platform.py` tells in 15 seconds whether a machine gives
+the same episodes. Numbers in this README before 10 December were measured on macOS and are
+superseded.
 
-Per-episode results are in `results/` (CSV files and markdown summaries).
+Per-episode results are in `results/` (CSV files, markdown summaries, `e1_suite.md`).
 
 ## Repository layout
 
@@ -263,9 +319,11 @@ semantic_marl/
   model.py                 MARVEL policy and critic networks
   motion.py, utils.py, plotting.py
 maps/train, maps/test      MARVEL maps
-scripts/                   smoke test, semantic map rendering
+scripts/                   eval_suite.py (all report settings), check_platform.py, colab_train.ipynb,
+                           bench_update.py, smoke test, semantic map rendering
 tests/                     unit tests
-results/                   evaluation CSVs and summaries
+results/                   evaluation CSVs and summaries (reference platform, see results/README.md)
+runs/                      checkpoints, TensorBoard logs, GIFs (git-ignored), e.g. runs/e1
 ```
 
 ## Roadmap and research questions
@@ -273,8 +331,9 @@ results/                   evaluation CSVs and summaries
 Phase 1 (ground truth, synchronized):
 - [x] semantic simulator, decentralized pipeline, baselines, training pipeline
 - [x] train the policy on the GPU and compare with the baselines
-- [ ] ablations: without prior features, without room features, plain SAC critic (`TRAIN_ALGO = 0`)
-- [x] generalization to other team sizes (train with 4, test with 2 and 8) and other FoV / range
+- [ ] ablations: E2a `--no-prior`, E2b `--no-prior --no-room`, E4 `--train-algo 0` (about 4,000 episodes each, like E1)
+- [x] generalization to other team sizes (train with 4, test with 2 and 8)
+- [ ] generalization to other FoV / sensor range
 
 Phase 2 (optional):
 - [x] noisy semantics (wrong room or object labels) with a proper fusion rule in `LocalBelief.fuse`

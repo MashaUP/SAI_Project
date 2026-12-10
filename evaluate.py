@@ -72,6 +72,23 @@ def _load_policy(path):
     return _NET_CACHE[path]
 
 
+def apply_checkpoint_flags(path):
+    """Evaluate a checkpoint with the ablation switches it was trained with (E2a / E2b), whatever
+    config.py says. Must run before any semantic_marl module is imported in this process; worker
+    processes get the same values through fork (module state) or spawn (environment variables).
+    The baselines do not read these switches, so they behave the same in every run."""
+    import torch
+    assert 'semantic_marl.agent' not in sys.modules, 'apply the checkpoint flags before importing semantic_marl'
+    flags = torch.load(path, map_location='cpu').get('feature_flags')
+    if flags is None:
+        return None
+    os.environ['SEMMARL_USE_PRIOR'] = '1' if flags['use_prior'] else '0'
+    os.environ['SEMMARL_USE_ROOM'] = '1' if flags['use_room'] else '0'
+    C.USE_PRIOR_FEATURES = bool(flags['use_prior'])
+    C.USE_ROOM_FEATURES = bool(flags['use_room'])
+    return flags
+
+
 def run_one(job):
     from semantic_marl.planners import make_planner
     from semantic_marl.rollout import Episode
@@ -117,6 +134,9 @@ def summarize(rows):
 
 def main():
     args = parse_args()
+    if 'policy' in args.planners:
+        flags = apply_checkpoint_flags(args.checkpoint)
+        print(f'{args.checkpoint}: feature flags {flags}')
     maps = sorted((os.path.join(args.map_dir, f) for f in os.listdir(args.map_dir) if f.endswith('.png')),
                   key=lambda f: int(os.path.splitext(os.path.basename(f))[0]) if os.path.basename(f)[:-4].isdigit() else f)
     maps = maps[:args.n_maps]

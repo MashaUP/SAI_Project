@@ -1,0 +1,4 @@
+| planner | robots | episodes | success | SPL | steps | makespan (m) | first seen (step) | explored |
+|---|---|---|---|---|---|---|---|---|
+| policy | 4 | 100 | 1.00 | 0.555 | 15.3 ± 11.7 | 116.2 ± 89.5 | 13.7 ± 11.6 | 0.36 |
+| semantic | 4 | 100 | 1.00 | 0.517 | 20.5 ± 17.9 | 137.5 ± 120.1 | 19.4 ± 17.9 | 0.35 |

@@ -9,6 +9,16 @@ in its own section below.
 Values that you may want to change from the command line (number of agents, FoV, sensor range,
 communication model, ...) are also accepted as arguments by `train.py` and `evaluate.py`.
 """
+import os
+
+
+def _env_flag(name, default):
+    """Ablation switch read from the environment when set. `train.py --no-prior / --no-room` and
+    `evaluate.py` (from the checkpoint) set these variables before anything imports this module, so
+    every process, Ray and multiprocessing workers included, sees the same value."""
+    value = os.environ.get(name)
+    return default if value is None else value.strip().lower() in ('1', 'true', 'yes')
+
 
 # --------------------------------------------------------------------------------------
 # Paths
@@ -69,8 +79,9 @@ ROOM_OPENING_SIZE = 20  # cells, kernel of the morphological opening used to spl
 OBJECT_SIZE_RANGE = (2, 3)  # object footprint side in cells (0.8 m to 1.2 m)
 
 # Observation ablation switches (keep the network input size constant, they only zero features)
-USE_ROOM_FEATURES = True  # one-hot room type of every node
-USE_PRIOR_FEATURES = True  # room/target co-occurrence prior (relevance and semantic utility)
+# Set them with `train.py --no-prior / --no-room` (E2a / E2b), not by editing this file.
+USE_ROOM_FEATURES = _env_flag('SEMMARL_USE_ROOM', True)  # one-hot room type of every node
+USE_PRIOR_FEATURES = _env_flag('SEMMARL_USE_PRIOR', True)  # room/target co-occurrence prior (relevance and semantic utility)
 
 # --------------------------------------------------------------------------------------
 # Communication model (NEW). Defaults = ideal channel, as asked for the first phase.
@@ -99,7 +110,7 @@ W_PROGRESS = 0.5  # individual, graph distance reduction towards a known target 
 # --------------------------------------------------------------------------------------
 # Training (SAC with centralized privileged critic, as MARVEL)
 # --------------------------------------------------------------------------------------
-TRAIN_ALGO = 3  # 0: SAC, 1: SAC + attentive critic (MAAC), 2: privileged GT critic, 3: both (MARVEL default)
+TRAIN_ALGO = 3  # 0: SAC, 1: SAC + attentive critic (MAAC), 2: privileged GT critic, 3: both (MARVEL default); train.py --train-algo
 NUM_META_AGENT = 8  # parallel rollout workers (set to #cores - 2 on your machine)
 USE_GPU_GLOBAL = True  # learner on GPU
 LR = 1e-5

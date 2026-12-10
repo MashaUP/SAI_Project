@@ -1,7 +1,7 @@
 # Project brief: Cooperative Semantic Object Search with Decentralized MARL
 
 Elective in AI, credits project (DIAG, Sapienza). Supervisor: Valerio, PhD student in Prof.
-Grisetti's group. Team: Andrea Masciarelli, (add your name).
+Grisetti's group. Team: Andrea Masciarelli, Luca Zualdi.
 
 This file is the shared starting point for the team: what was agreed with the supervisor, what is
 already implemented, and what is left to do. The technical details are in `README.md`; the coding
@@ -35,7 +35,7 @@ Links: [MARVEL paper](https://arxiv.org/pdf/2502.20217), [MARVEL code](https://g
 
 ## 2. What is already implemented
 
-All of phase 1 except the actual training run.
+Phase 1 is complete and E1 is trained. Left: the ablation trainings, the report and the presentation.
 
 | Piece | Status | Where |
 |---|---|---|
@@ -49,55 +49,79 @@ All of phase 1 except the actual training run.
 | Training: SAC + privileged critic + attention over the other robots' actions (CTDE, as MARVEL) | done, smoke-tested on CPU | `train.py` |
 | Baselines: nearest frontier and semantic frontier, both decentralized | done, evaluated | `planners.py` |
 | Evaluation script, GIFs, unit tests | done | `evaluate.py`, `tests/` |
-| **Training E1 on the GPU** | **done** (4,004 ep, Colab T4) | `scripts/colab_train.ipynb` |
-| Noisy semantics + majority-count fusion (E6) | **done** (implemented + zero-shot) | `env.py`, `belief.py` |
-| **Ablations (E2a, E2b, E4), report, presentation** | **to do** | |
+| Training E1 | **done**: 4,004 episodes on Colab T4, two sessions of about 5 h | `scripts/colab_train.ipynb`, checkpoint in `runs/e1/` (git-ignored, also on Drive) |
+| Noisy semantics + majority-count fusion (E6) | done | `env.py`, `belief.py` |
+| Evaluation suite of E1: 8 settings x (policy, semantic) x 100 maps | **done**, re-measured on 10 Dec on the reference platform | `scripts/eval_suite.py`, `results/e1_*`, `results/e1_suite.md` |
+| One-command ablations (`--no-prior`, `--no-room`, `--train-algo`) stored in the checkpoint | done | `train.py`, `evaluate.py` |
+| **Ablations E2a, E2b, E4** | **to do** (see Step 1) | |
+| Report, presentation | to do | |
 
-First results (100 test maps, baselines only, ideal channel):
+Results (100 test maps, x86-64 Linux reference platform, see section 5). Success / SPL / decision
+steps; paired difference in steps per episode, policy - semantic, mean ± standard error:
 
-| planner | robots | success | SPL | steps to reach the target |
-|---|---|---|---|---|
-| nearest frontier | 2 | 1.00 | 0.465 | 32.2 |
-| semantic frontier | 2 | 1.00 | 0.523 | 22.5 |
-| nearest frontier | 4 | 1.00 | 0.534 | 20.6 |
-| semantic frontier | 4 | 1.00 | 0.565 | 17.6 |
+| setting | policy (success / SPL / steps) | semantic (success / SPL / steps) | paired steps, policy - semantic | policy fewer steps | policy more steps |
+|---|---|---|---|---|---|
+| E1, 4 robots | 1.00 / 0.592 / 14.9 | 1.00 / 0.557 / 18.1 | -3.1 ± 1.0 | 70% | 16% |
+| E3, 2 robots | 1.00 / 0.522 / 21.0 | 1.00 / 0.521 / 22.5 | -1.5 ± 1.5 | 62% | 28% |
+| E3, 8 robots | 1.00 / 0.641 / 11.6 | 1.00 / 0.575 / 16.6 | -5.1 ± 0.8 | 73% | 9% |
+| E5, 20 m range | 1.00 / 0.591 / 15.5 | 1.00 / 0.586 / 16.6 | -1.1 ± 1.0 | 60% | 21% |
+| E5, 50% drops + 2-step delay | 1.00 / 0.541 / 17.7 | 1.00 / 0.518 / 20.8 | -3.1 ± 1.1 | 60% | 27% |
+| E6a, noisy semantics + fusion | 1.00 / 0.555 / 15.3 | 1.00 / 0.517 / 20.5 | -5.2 ± 1.1 | 66% | 22% |
+| E6b, noisy semantics, no fusion | 0.98 / 0.389 / 27.2 | 0.85 / 0.291 / 45.5 | -18.3 ± 3.2 | 71% | 22% |
+| E5 + E6, drops + delay + noise + fusion | 1.00 / 0.479 / 20.9 | 1.00 / 0.497 / 21.4 | -0.4 ± 1.5 | 49% | 36% |
 
-So the semantic prior already helps a hand-written planner (paired difference: 9.7 fewer steps with
-2 robots, 3.0 with 4). A degraded channel (50% drops, 2-step delay) costs the semantic planner about
-4 steps, and the hand-written coordination rule (frontier claims) saves about 4 steps for both
-planners, but for the semantic one only in about a third of the episodes.
+What it says:
+- E1 beats the semantic frontier baseline where it was trained (3.1 ± 1.0 fewer steps). The gain
+  holds with a degraded channel (3.1 ± 1.1) and grows with 8 robots (5.1 ± 0.8) and with noisy labels
+  (5.2 ± 1.1; 18.3 ± 3.2 without fusion, where the baseline also fails 15% of the episodes).
+- No significant difference with 2 robots, with a 20 m range, and with channel and noise together
+  (SPL even slightly lower there). These are honest limits to discuss, and candidates for retraining.
+- Baselines (`results/baselines.csv`): the semantic prior helps the hand-written planner (9.0 ± 1.6
+  fewer steps with 2 robots, 2.1 ± 0.8 with 4); frontier claims help the nearest-frontier planner
+  (4.0 ± 0.7 steps) but are not consistent for the semantic one.
 
-E1 (trained 4,004 episodes on Colab T4, 4 robots, ideal channel) beats `semantic` across all 8 zero-shot settings on the 100 test maps (0 failures except E6 without fusion):
-
-| Experiment | `policy` (Succ / SPL / Steps) | `semantic` (Succ / SPL / Steps) |
-|---|---|---|
-| E1 ideal (4 robots) | **1.00 / 0.599 / 14.3** | 1.00 / 0.565 / 17.6 |
-| E3 — 2 robots | **1.00 / 0.552 / 19.7** | 1.00 / 0.523 / 22.5 |
-| E3 — 8 robots | **1.00 / 0.638 / 11.3** | 1.00 / 0.575 / 16.6 |
-| E5 — range 20 m | **1.00 / 0.586 / 15.6** | 1.00 / 0.578 / 17.4 |
-| E5 — drop 50%, delay 2 | **1.00 / 0.523 / 18.9** | 1.00 / 0.517 / 21.2 |
-| E6a — noisy (`0.25/0.25/0.005`) + fusion | **1.00 / 0.567 / 14.9** | 1.00 / 0.511 / 21.3 |
-| E6b — noisy, no fusion | **0.98 / 0.394 / 28.9** | 0.91 / 0.303 / 44.1 |
-| E5 + E6 combined | **1.00 / 0.495 / 18.8** | 1.00 / 0.479 / 22.6 |
-
-Details in `README.md` and `results/`.
+These numbers replace the previous tables, which were measured on the Mac and do not reproduce on
+other platforms (same conclusions, but the 2-robot and 20 m rows are no longer wins). Details and
+the baseline table in `README.md`.
 
 ## 3. Plan
 
-### Step 1: get the training running on the RTX 5070 (first days)
-1. Install the environment (see README, PyTorch >= 2.7 with CUDA 12.8 is mandatory for the 5070).
-2. `bash scripts/smoke_test.sh` must pass.
-3. Start `python train.py` with `NUM_META_AGENT` = number of CPU cores minus 2. Watch
-   `tensorboard --logdir runs`: `Perf/success`, `Perf/steps`, `Losses/Entropy`.
-4. Evaluate a checkpoint every few thousand episodes against the semantic baseline.
+### Step 1: next runs (status of 10 December)
+E1 is trained and fully evaluated. What is left to run is three trainings, each about 4,000 episodes
+like E1, so that the final checkpoints can be compared at the same budget:
+
+| Run | Command | Question |
+|---|---|---|
+| E2a | `python train.py --run-name e2a --no-prior --episodes 4000` | what does the room/target prior bring? |
+| E2b | `python train.py --run-name e2b --no-prior --no-room --episodes 4000` | and the room labels on top of it? |
+| E4 | `python train.py --run-name e4 --train-algo 0 --episodes 4000` | what do the privileged + attentive critic bring? |
+
+No more editing of `config.py`: the flags are stored in the checkpoint, `--resume` refuses a
+mismatch and `evaluate.py` applies them by itself. On Colab, set `RUN_NAME` in the training cell of
+`scripts/colab_train.ipynb` (`e2a`, `e2b`, `e4`).
+
+Where to train (to decide in the team):
+- **Colab T4, same as E1.** Same setup, so the comparison with E1 is clean. Cost: E1 took two
+  sessions of about 5 h (6-8 compute units each), so about 10 h and 12-16 units per run, 30 h for
+  the three.
+- **RTX 5070 (WSL2 Ubuntu recommended).** More CPU workers and a faster learner, so probably a few
+  hours per run. Measure it first: `python scripts/bench_update.py cuda 8` times one SAC update
+  (1.4 s on the T4; the learner does 4 updates per episode). Using more workers than E1 (2) changes
+  the training a bit, so in this case also retrain E1 with the same settings (`--run-name e1_pc`)
+  and compare the ablations with that one; the Colab E1 then becomes a second E1 run, which also
+  shows the run-to-run variance.
+
+After each training: `python scripts/eval_suite.py --checkpoint runs/e2a/model/checkpoint.pth --tag e2a
+--only ideal n2 n8` (same for `e2b`, `e4`), on Colab or on a machine where
+`python scripts/check_platform.py` says MATCH. Copy `results/<tag>_*` into the repository.
 
 ### Step 2: experiments (the core of the report)
 | ID | Question | How | Status |
 |---|---|---|---|
-| E1 | Does the learned policy beat the baselines? | `evaluate.py --planners policy nearest semantic` on the 100 test maps | **done** (ep 4004) |
-| E2 | What does the semantic information bring? | retrain with `USE_PRIOR_FEATURES = False`, then also `USE_ROOM_FEATURES = False` | **to do** |
-| E3 | Does it generalize to other team sizes? | train with 4 robots, test with 2, 4, 8 (`--n-agents 2 4 8`) | **done** |
-| E4 | What do the critic tricks bring? | `TRAIN_ALGO` 0 (plain SAC) vs 3 (privileged + attentive critic) | **to do** |
+| E1 | Does the learned policy beat the baselines? | `scripts/eval_suite.py --tag e1` on the 100 test maps | **done** (ep 4004, `results/e1_*`) |
+| E2 | What does the semantic information bring? | retrain with `--no-prior` (E2a), then `--no-prior --no-room` (E2b) | **to do** |
+| E3 | Does it generalize to other team sizes? | train with 4 robots, test with 2 and 8 (suite settings `n2`, `n8`) | **done** (zero-shot) |
+| E4 | What do the critic tricks bring? | retrain with `--train-algo 0` (plain SAC) vs 3 (privileged + attentive critic) | **to do** |
 | E5 | How much does communication matter? (optional, phase 2) | `--comm-drop`, `--comm-delay`, `--comm-range` at test time, then train with them | **zero-shot done** (retrain optional) |
 | E6 | Noisy semantics (optional, phase 2) | wrong room / object labels with some probability + fusion rule | **zero-shot done** (retrain optional) |
 
@@ -119,10 +143,24 @@ experiments, discussion, limits. Then email the supervisor to schedule the prese
 4. Is it OK to keep MARVEL's synchronous decision steps in phase 1, and to model asynchrony later
    with delays and drops?
 
+To settle inside the team:
+1. Where to train E2a / E2b / E4: Colab (same setup as E1) or the RTX 5070 (faster, then E1 is
+   retrained there too). See Step 1.
+2. Luca: the parameters of the old "E5 + E6 combined" row were not written down. The suite now
+   defines it as 50% drops + 2-step delay + noise 0.25 / 0.25 / 0.005 + fusion; change
+   `SETTINGS['comm_noise']` in `scripts/eval_suite.py` if you meant something else.
+3. Luca: the previous 100-map tables were measured on the Mac. They are replaced by the x86 Linux
+   ones (see Practical notes); keep evaluating on Colab or on a machine that passes
+   `scripts/check_platform.py`.
+
 ## 5. Practical notes
 - Rollouts cost about 0.1 s per decision step with 4 robots on one CPU core, so more CPU workers
   means more data. The learner runs on the GPU.
-- Checkpoints, TensorBoard logs and GIFs go to `runs/<run name>/` (not committed). Small CSVs with
-  results go to `results/`.
+- Checkpoints, TensorBoard logs and GIFs go to `runs/<run name>/` (not committed, also on the team
+  Drive under `SAI_Project_runs/`). A run folder downloaded from Drive goes to `runs/<run name>/`, never
+  to the repository root (the E1 one is in `runs/e1/`). Small CSVs with results go to `results/`.
+- Numbers are only comparable when measured on the same platform: the same code gives different
+  episodes on macOS (ARM) and on x86-64 Linux. Everything in `results/` is from x86-64 Linux, which
+  matches Colab exactly; `python scripts/check_platform.py` tells whether your machine matches too.
 - Use a branch per experiment and write down the config of every run (commit hash + changed values).
 - Before changing the observation or the reward, read the "Invariants" section of `CLAUDE.md`.

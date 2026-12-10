@@ -1,17 +1,35 @@
 # Results
 
-Evaluation outputs of `evaluate.py` on the 100 MARVEL test maps (one row per episode in the CSV,
-aggregated table in the matching `_summary.md`). Same episodes (building, target, start poses) for
-every planner. 120 deg FoV, 10 m sensor range.
+Evaluation outputs on the 100 MARVEL test maps: one row per episode in each CSV, aggregated table
+in the matching `_summary.md`. Every planner runs the same episodes (building, target, start poses),
+so differences can be measured per episode (paired). 120 deg FoV, 10 m sensor range, 4 robots and
+ideal channel unless stated.
 
-| File | Setting |
+**Reference platform.** All files were generated on x86-64 Linux (Intel Xeon with AVX-512,
+Python 3.13, numpy 2.5, torch 2.15), which gives exactly the same episodes as Colab. The same code
+gives different episodes on other platforms (e.g. macOS on ARM), because tiny floating-point
+differences change a few decisions and then the rest of the episode. Only compare numbers measured on
+the same platform; `python scripts/check_platform.py` tells whether a machine matches this one.
+
+| File | Content |
 |---|---|
+| `e1_<setting>.csv`, `e1_suite.md` | E1 checkpoint (`runs/e1`, 4,004 episodes) and the semantic baseline in every report setting, made by `scripts/eval_suite.py` |
 | `baselines.csv` | nearest frontier and semantic frontier, 2 and 4 robots, ideal channel |
-| `comm_drop05_delay2.csv` | semantic frontier, 4 robots, 50% message drops and 2-step delay |
-| `comm_range20.csv` | semantic frontier, 4 robots, 20 m communication range |
-| `no_claims.csv` | both baselines, 4 robots, frontier claims disabled (`CLAIM_RADIUS < 0`) |
+| `comm_drop05_delay2.csv` | semantic frontier, 50% message drops and 2-step delay (semantic rows of `e1_drop05_delay2.csv`) |
+| `comm_range20.csv` | semantic frontier, 20 m communication range (semantic rows of `e1_range20.csv`) |
+| `no_claims.csv` | both baselines, frontier claims disabled (`CLAIM_RADIUS < 0`) |
 
-All files were re-run after the conflict-resolution, SPL and team-reward fixes.
+Settings of `scripts/eval_suite.py`: `ideal`, `n2` and `n8` (team size), `range20`,
+`drop05_delay2` (50% drops, 2-step delay), `noise_fusion` (room noise 0.25, object false negatives
+0.25, object false positives 0.005, majority-count fusion), `noise_nofusion` (same noise,
+overwrite), `comm_noise` (drops + delay + noise + fusion).
 
-Reproduce, for example: `python evaluate.py --planners nearest semantic --n-agents 2 4 --n-maps 100 --out results/baselines.csv`.
-The `no_claims` run sets `semantic_marl.planners.CLAIM_RADIUS = -1` before calling `evaluate.main()`, with `multiprocessing.set_start_method('fork')` so the worker processes keep the patch (macOS defaults to spawn).
+Reproduce:
+
+```bash
+python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1 --overwrite
+python evaluate.py --planners nearest semantic --n-agents 2 4 --n-maps 100 --out results/baselines.csv
+```
+
+The `no_claims` run sets `semantic_marl.planners.CLAIM_RADIUS = -1` before calling `evaluate.main()`,
+with `multiprocessing.set_start_method('fork')` so the worker processes keep the patch.
