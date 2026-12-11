@@ -1,7 +1,7 @@
 # Project brief: Cooperative Semantic Object Search with Decentralized MARL
 
-Elective in AI, credits project (DIAG, Sapienza). Supervisor: Valerio, PhD student in Prof.
-Grisetti's group. Team: Andrea Masciarelli, Luca Zualdi.
+Elective in AI, credits project (DIAG, Sapienza). Supervisor: Valerio Spagnoli, PhD student at
+DIAG. Team: Andrea Masciarelli, Luca Zualdi.
 
 This file is the shared starting point for the team: what was agreed with the supervisor, what is
 already implemented, and what is left to do. The technical details are in `README.md`; the coding
@@ -35,7 +35,9 @@ Links: [MARVEL paper](https://arxiv.org/pdf/2502.20217), [MARVEL code](https://g
 
 ## 2. What is already implemented
 
-Phase 1 is complete and E1 is trained. Left: the ablation trainings, the report and the presentation.
+Phase 1 is complete, E1 is trained twice and the ablations E2a, E2b and E4 are trained and evaluated
+in every setting (status of 11 December). Left: a second seed per configuration, the report and the
+presentation.
 
 | Piece | Status | Where |
 |---|---|---|
@@ -53,87 +55,71 @@ Phase 1 is complete and E1 is trained. Left: the ablation trainings, the report 
 | Noisy semantics + majority-count fusion (E6) | done | `env.py`, `belief.py` |
 | Evaluation suite of E1: 8 settings x (policy, semantic) x 100 maps | **done**, re-measured on 10 Dec on the reference platform | `scripts/eval_suite.py`, `results/e1_*`, `results/e1_suite.md` |
 | One-command ablations (`--no-prior`, `--no-room`, `--train-algo`) stored in the checkpoint | done | `train.py`, `evaluate.py` |
-| **Ablations E2a, E2b, E4** | **to do** (see Step 1) | |
+| E1 replicate on the RTX 5070 (`e1_pc`, batch 128), reference for the ablations | **done**, all 8 settings | `results/e1_pc_*` |
+| **Ablations E2a, E2b, E4** (about 4,000 episodes each on the RTX 5070) | **done**, all 8 settings | `results/e2a_*`, `results/e2b_*`, `results/e4_*` |
+| Report tables and figures with paired statistics | done | `scripts/analyze.py`, `results/analysis/` |
+| Second training seed per configuration | to do (see Step 1) | |
 | Report, presentation | to do | |
 
-Results (100 test maps, x86-64 Linux reference platform, see section 5). Success / SPL / decision
-steps; paired difference in steps per episode, policy - semantic, mean ± standard error:
+Results (100 test maps, x86-64 Linux reference platform; full tables and figures in `README.md`
+and `results/analysis/summary.md`, made by `scripts/analyze.py`). Paired differences per episode
+with 95% bootstrap interval and Holm-corrected permutation p:
 
-| setting | policy (success / SPL / steps) | semantic (success / SPL / steps) | paired steps, policy - semantic | policy fewer steps | policy more steps |
-|---|---|---|---|---|---|
-| E1, 4 robots | 1.00 / 0.592 / 14.9 | 1.00 / 0.557 / 18.1 | -3.1 ± 1.0 | 70% | 16% |
-| E3, 2 robots | 1.00 / 0.522 / 21.0 | 1.00 / 0.521 / 22.5 | -1.5 ± 1.5 | 62% | 28% |
-| E3, 8 robots | 1.00 / 0.641 / 11.6 | 1.00 / 0.575 / 16.6 | -5.1 ± 0.8 | 73% | 9% |
-| E5, 20 m range | 1.00 / 0.591 / 15.5 | 1.00 / 0.586 / 16.6 | -1.1 ± 1.0 | 60% | 21% |
-| E5, 50% drops + 2-step delay | 1.00 / 0.541 / 17.7 | 1.00 / 0.518 / 20.8 | -3.1 ± 1.1 | 60% | 27% |
-| E6a, noisy semantics + fusion | 1.00 / 0.555 / 15.3 | 1.00 / 0.517 / 20.5 | -5.2 ± 1.1 | 66% | 22% |
-| E6b, noisy semantics, no fusion | 0.98 / 0.389 / 27.2 | 0.85 / 0.291 / 45.5 | -18.3 ± 3.2 | 71% | 22% |
-| E5 + E6, drops + delay + noise + fusion | 1.00 / 0.479 / 20.9 | 1.00 / 0.497 / 21.4 | -0.4 ± 1.5 | 49% | 36% |
-
-What it says:
-- E1 beats the semantic frontier baseline where it was trained (3.1 ± 1.0 fewer steps). The gain
-  holds with a degraded channel (3.1 ± 1.1) and grows with 8 robots (5.1 ± 0.8) and with noisy labels
-  (5.2 ± 1.1; 18.3 ± 3.2 without fusion, where the baseline also fails 15% of the episodes).
-- No significant difference with 2 robots, with a 20 m range, and with channel and noise together
-  (SPL even slightly lower there). These are honest limits to discuss, and candidates for retraining.
+- **Policy vs semantic frontier.** The full model needs about 3 fewer decisions where it was trained
+  (14.7 against 18.1, -3.4 [-5.2, -1.6], p = 0.005; the Colab run gives -3.1). The gain grows with 8
+  robots (-4.7) and with noisy semantics (-3.9 with fusion, -19.0 without, where the baseline fails
+  15% of the episodes), and disappears with 2 robots, a 20 m range or 50% message drops.
+- **Semantics (E2a, E2b).** No measurable effect with perfect perception, and both ablations still
+  beat the semantic baseline by about 3 steps: most of the gain comes from learned coordination.
+  Semantics matters when perception degrades: without fusion, the model without prior and room
+  labels needs +8.8 decisions (p = 0.018) and succeeds in 93% of the episodes.
+- **Critic (E4).** The plain SAC critic needs as many steps as the full model, reaches a higher SPL
+  in several settings (significant with 8 robots and with noisy semantics) and trains faster: the
+  privileged and attentive critic brings no benefit here.
+- **Caveat.** One training per configuration. The two full-model trainings differ by up to 2 steps
+  with a degraded channel, so the ablation effects need a second seed before they are final.
 - Baselines (`results/baselines.csv`): the semantic prior helps the hand-written planner (9.0 ± 1.6
   fewer steps with 2 robots, 2.1 ± 0.8 with 4); frontier claims help the nearest-frontier planner
   (4.0 ± 0.7 steps) but are not consistent for the semantic one.
 
-These numbers replace the previous tables, which were measured on the Mac and do not reproduce on
-other platforms (same conclusions, but the 2-robot and 20 m rows are no longer wins). The E5 + E6
-row uses the same parameters as Luca's run (50% drops, 2-step delay, unlimited range, noise
-0.25 / 0.25 / 0.005, fusion on): there the policy was 3.8 steps faster on the Mac and is 0.4 ± 1.5
-faster here, a reminder of how much one 100-episode evaluation can move in this setting. Details and
-the baseline table in `README.md`.
-
 ## 3. Plan
 
-### Step 1: next runs (status of 10 December)
-E1 is trained and fully evaluated. What is left to run is three trainings, each about 4,000 episodes
-like E1, so that the final checkpoints can be compared at the same budget:
+### Step 1: next runs (status of 11 December)
+All five trainings (E1 on Colab, `e1_pc`, `e2a`, `e2b`, `e4` on the RTX 5070) are done and evaluated
+in all 8 settings. What is left, in order of priority:
 
-| Run | Command | Question |
-|---|---|---|
-| E2a | `python train.py --run-name e2a --no-prior --episodes 4000` | what does the room/target prior bring? |
-| E2b | `python train.py --run-name e2b --no-prior --no-room --episodes 4000` | and the room labels on top of it? |
-| E4 | `python train.py --run-name e4 --train-algo 0 --episodes 4000` | what do the privileged + attentive critic bring? |
+1. **A second seed per configuration** (about 2.5 h each on the RTX 5070, 1.5 h for E4), to tell
+   real differences from run-to-run variance:
+   `python train.py --run-name e1_pc_s1 --seed 1 --episodes 4000 --batch-size 128 --gpu-mem-fraction 0.85`,
+   then the same with `--run-name e4_s1 --train-algo 0`, `e2b_s1 --no-prior --no-room`,
+   `e2a_s1 --no-prior`. Evaluate each with `scripts/eval_suite.py` and the same tag.
+2. **Test-time feature ablation**: evaluate the full model with the prior and room columns zeroed,
+   without retraining (needs a small flag in `evaluate.py`). If it does not get worse, the policy
+   ignores these features even when it has them.
+3. **A harder setting** where semantics should matter with perfect perception: train the full model
+   and the no-prior one with 2 robots (where the semantic baseline beats the nearest one by 9 steps)
+   or with a narrower FoV.
+4. **Training under a degraded channel** (phase 2): does the policy learn to coordinate with lost and
+   delayed messages?
 
-No more editing of `config.py`: the flags are stored in the checkpoint, `--resume` refuses a
-mismatch and `evaluate.py` applies them by itself. On Colab, set `RUN_NAME` in the training cell of
-`scripts/colab_train.ipynb` (`e2a`, `e2b`, `e4`).
-
-Where to train (to decide in the team):
-- **Colab T4, same as E1.** Same setup, so the comparison with E1 is clean. Cost: E1 took two
-  sessions of about 5 h (6-8 compute units each), so about 10 h and 12-16 units per run, 30 h for
-  the three.
-- **RTX 5070 (WSL2 Ubuntu recommended).** More CPU workers and a faster learner, so probably a few
-  hours per run. Measure it first: `python scripts/bench_update.py cuda 8` times one SAC update
-  (1.4 s on the T4; the learner does 4 updates per episode). Using more workers than E1 (2) changes
-  the training a bit, so in this case also retrain E1 with the same settings (`--run-name e1_pc`)
-  and compare the ablations with that one; the Colab E1 then becomes a second E1 run, which also
-  shows the run-to-run variance.
-
-After each training: `python scripts/eval_suite.py --checkpoint runs/e2a/model/checkpoint.pth --tag e2a
---only ideal n2 n8` (same for `e2b`, `e4`), on Colab or on a machine where
-`python scripts/check_platform.py` says MATCH. Copy `results/<tag>_*` into the repository.
-Then `python scripts/analyze.py` rebuilds every table and figure of the report in
-`results/analysis/` (paired statistics, Markdown for the README, LaTeX and PDF figures for the
-report; see `results/README.md`). Numbers in the report come only from there.
+On Windows with an 8 GB GPU always use `--batch-size 128 --gpu-mem-fraction 0.85` (see the note in
+`CLAUDE.md`). After each evaluation, `python scripts/analyze.py` rebuilds every table and figure of
+the report in `results/analysis/`; numbers in the report come only from there.
 
 ### Step 2: experiments (the core of the report)
 | ID | Question | How | Status |
 |---|---|---|---|
 | E1 | Does the learned policy beat the baselines? | `scripts/eval_suite.py --tag e1` on the 100 test maps | **done** (ep 4004, `results/e1_*`) |
-| E2 | What does the semantic information bring? | retrain with `--no-prior` (E2a), then `--no-prior --no-room` (E2b) | **to do** |
+| E2 | What does the semantic information bring? | retrain with `--no-prior` (E2a), then `--no-prior --no-room` (E2b) | **done**, one seed (`results/e2a_*`, `results/e2b_*`) |
 | E3 | Does it generalize to other team sizes? | train with 4 robots, test with 2 and 8 (suite settings `n2`, `n8`) | **done** (zero-shot) |
-| E4 | What do the critic tricks bring? | retrain with `--train-algo 0` (plain SAC) vs 3 (privileged + attentive critic) | **to do** |
+| E4 | What do the critic tricks bring? | retrain with `--train-algo 0` (plain SAC) vs 3 (privileged + attentive critic) | **done**, one seed (`results/e4_*`) |
 | E5 | How much does communication matter? (optional, phase 2) | `--comm-drop`, `--comm-delay`, `--comm-range` at test time, then train with them | **zero-shot done** (retrain optional) |
 | E6 | Noisy semantics (optional, phase 2) | wrong room / object labels with some probability + fusion rule | **zero-shot done** (retrain optional) |
 
 ### Step 3: write-up and presentation
 Report: problem, MARVEL recap, what we changed and why (decentralization, semantics, reward),
-experiments, discussion, limits. Then email the supervisor to schedule the presentation.
+experiments, discussion, limits. All tables and figures are ready in `results/analysis/appendix.tex`.
+Next: send the first results to the supervisor, then schedule the presentation.
 
 ### Proposed split (to discuss)
 - Person A: training runs on the GPU, reward tuning, E1 / E4.
@@ -149,12 +135,15 @@ experiments, discussion, limits. Then email the supervisor to schedule the prese
 4. Is it OK to keep MARVEL's synchronous decision steps in phase 1, and to model asynchrony later
    with delays and drops?
 
+5. With perfect perception the semantic features do not change the result, while they help with
+   noisy perception. Is it worth adding a harder setting (2 robots, narrower FoV) to the report, or
+   is the current picture enough?
+
 To settle inside the team:
-1. Where to train E2a / E2b / E4: Colab (same setup as E1) or the RTX 5070 (faster, then E1 is
-   retrained there too). See Step 1.
+1. Which of the next runs in Step 1 to do before the report.
 2. Luca: the previous 100-map tables were measured on the Mac. They are replaced by the x86 Linux
    ones (see Practical notes); keep evaluating on Colab or on a machine that passes
-   `scripts/check_platform.py`.
+   `scripts/check_platform.py` (the Windows RTX 5070 PC does).
 
 ## 5. Practical notes
 - Rollouts cost about 0.1 s per decision step with 4 robots on one CPU core, so more CPU workers

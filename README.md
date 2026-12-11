@@ -214,7 +214,7 @@ Useful `train.py` flags: `--workers 0` (no Ray, everything in one process), `--s
 `--targets`, `--comm-drop`, `--comm-delay`, `--comm-range`, `--room-noise`, `--obj-fn`, `--obj-fp`,
 `--no-fusion`, `--no-prior`, `--no-room`, `--train-algo`, `--resume`, `--run-name`, `--batch-size`,
 `--gpu-mem-fraction` (cap on PyTorch's GPU memory: on an 8 GB GPU under Windows use `--batch-size 128
---gpu-mem-fraction 0.8`, otherwise the driver spills into system RAM and training gets ten times slower). A checkpoint
+--gpu-mem-fraction 0.85`, otherwise the driver spills into system RAM and training gets ten times slower). A checkpoint
 stores its ablation switches and critic type; `--resume` refuses to continue it with different ones.
 `evaluate.py` writes one row per episode to a CSV plus a markdown summary.
 
@@ -228,41 +228,89 @@ volume.
 
 All numbers: 100 MARVEL test maps, same building, target and start poses for every planner, 120 deg
 FoV, 10 m range, 4 robots and ideal channel unless stated, measured on the x86-64 Linux reference
-platform (see [Reproducibility](#reproducibility)). Means are over episodes; differences between
-two planners are paired per episode and reported as mean ± standard error.
+platform (see [Reproducibility](#reproducibility)). The tables of this section come from
+`python scripts/analyze.py`; the complete set is in
+[`results/analysis/summary.md`](results/analysis/summary.md). Differences between two planners are
+paired per episode: mean difference with a 95% bootstrap interval and a sign-flip permutation p-value,
+Holm-corrected within each family of comparisons. All policies were trained with 4 robots, an ideal
+channel and noise-free semantics, so every other setting is zero-shot.
 
-### Learned policy (E1)
+### Training runs
 
-E1 was trained for 4,004 episodes on a Colab T4 (two sessions of about 5 h), with 4 robots and an
-ideal channel. Every setting except the first is zero-shot: the same checkpoint, never trained there.
-Columns: success / SPL / decision steps, then the paired difference in steps (negative = the policy
-is faster) and the share of episodes where the policy needs fewer or more steps.
-
-| setting | policy (success / SPL / steps) | semantic (success / SPL / steps) | paired steps, policy - semantic | policy fewer steps | policy more steps |
+| Run | Experiment | Hardware | Episodes | Hours | Success / SPL / steps, last 512 training episodes |
 |---|---|---|---|---|---|
-| E1, 4 robots | 1.00 / 0.592 / 14.9 | 1.00 / 0.557 / 18.1 | -3.1 ± 1.0 | 70% | 16% |
-| E3, 2 robots | 1.00 / 0.522 / 21.0 | 1.00 / 0.521 / 22.5 | -1.5 ± 1.5 | 62% | 28% |
-| E3, 8 robots | 1.00 / 0.641 / 11.6 | 1.00 / 0.575 / 16.6 | -5.1 ± 0.8 | 73% | 9% |
-| E5, 20 m range | 1.00 / 0.591 / 15.5 | 1.00 / 0.586 / 16.6 | -1.1 ± 1.0 | 60% | 21% |
-| E5, 50% drops + 2-step delay | 1.00 / 0.541 / 17.7 | 1.00 / 0.518 / 20.8 | -3.1 ± 1.1 | 60% | 27% |
-| E6a, noisy semantics + fusion | 1.00 / 0.555 / 15.3 | 1.00 / 0.517 / 20.5 | -5.2 ± 1.1 | 66% | 22% |
-| E6b, noisy semantics, no fusion | 0.98 / 0.389 / 27.2 | 0.85 / 0.291 / 45.5 | -18.3 ± 3.2 | 71% | 22% |
-| E5 + E6, drops + delay + noise + fusion | 1.00 / 0.479 / 20.9 | 1.00 / 0.497 / 21.4 | -0.4 ± 1.5 | 49% | 36% |
+| `e1` | E1, full model | Colab T4, batch 256 | 4,004 | 9.8 | 1.00 / 0.591 / 12.2 |
+| `e1_pc` | E1, full model (replicate) | RTX 5070 Laptop, batch 128 | 4,000 | 4.8 (first session slowed by GPU memory) | 1.00 / 0.577 / 12.4 |
+| `e2a` | E2a, `--no-prior` | RTX 5070 Laptop, batch 128 | 4,000 | 2.4 | 1.00 / 0.584 / 12.3 |
+| `e2b` | E2b, `--no-prior --no-room` | RTX 5070 Laptop, batch 128 | 4,000 | 2.3 | 1.00 / 0.603 / 11.7 |
+| `e4` | E4, `--train-algo 0` (plain SAC critic) | RTX 5070 Laptop, batch 128 | 4,000 | 1.5 | 1.00 / 0.620 / 11.7 |
 
-- In the training setting the policy needs 3.1 ± 1.0 fewer steps than the semantic frontier
-  baseline (fewer in 70% of the episodes, more in 16%), with SPL 0.592 against 0.557.
-- Team size: the gain grows with 8 robots (5.1 ± 0.8 fewer steps, SPL 0.641 against 0.575) but is not
-  significant with 2 robots (1.5 ± 1.5). The policy seems to have learned mostly how to spread a
-  team, which matters more when the team is large.
-- Channel and noise: the policy stays ahead with 50% drops and a 2-step delay (3.1 ± 1.1) and with
-  noisy labels plus fusion (5.2 ± 1.1). Without fusion both planners degrade, the baseline much more
-  (success 0.85 against 0.98, 18.3 ± 3.2 more steps). With a 20 m range (1.1 ± 1.0) and with drops,
-  delay and noise together (0.4 ± 1.5, SPL even slightly lower) there is no significant difference.
-  Training under these conditions (E5 / E6 retraining) is the obvious next experiment.
-- Training: success reaches 100% after about 1,000 episodes and steps and makespan are flat after
-  about 500, but SPL is still slowly rising and the entropy still decreasing at 4,004 episodes.
+`e1_pc` repeats E1 on the same machine and with the same batch size as the ablations, which are
+compared with it; the Colab run gives a second full-model training.
 
-![E1 training curves](docs/media/e1_training.png)
+![training curves](results/analysis/figures/training_curves.png)
+
+### Learned policy against the semantic frontier (E1, E3, E5, E6)
+
+Success / SPL / decision steps, then the paired difference in steps, policy - semantic frontier
+(negative = the policy finds the target sooner), for the two trainings of the full model.
+
+| setting | semantic frontier | full model, RTX 5070 | Δ steps [95% CI], p | full model, Colab | Δ steps [95% CI], p |
+|---|---|---|---|---|---|
+| E1, 4 robots | 1.00 / 0.557 / 18.1 | 1.00 / 0.575 / 14.7 | -3.4 [-5.2, -1.6], 0.005 | 1.00 / 0.592 / 14.9 | -3.1 [-5.2, -1.2], 0.041 |
+| E3, 2 robots | 1.00 / 0.521 / 22.5 | 0.99 / 0.517 / 22.5 | 0.0 [-3.3, +3.7], 1.000 | 1.00 / 0.522 / 21.0 | -1.5 [-4.4, +1.4], 1.000 |
+| E3, 8 robots | 1.00 / 0.575 / 16.6 | 1.00 / 0.619 / 11.9 | -4.7 [-6.3, -3.3], 0.002 | 1.00 / 0.641 / 11.6 | -5.1 [-6.7, -3.7], 0.002 |
+| E5, 20 m range | 1.00 / 0.586 / 16.6 | 1.00 / 0.574 / 15.3 | -1.3 [-3.1, +0.5], 1.000 | 1.00 / 0.591 / 15.5 | -1.1 [-2.9, +0.9], 1.000 |
+| E5, 50% drops, 2-step delay | 1.00 / 0.518 / 20.8 | 1.00 / 0.511 / 19.6 | -1.2 [-3.4, +1.1], 1.000 | 1.00 / 0.541 / 17.7 | -3.1 [-5.4, -1.0], 0.138 |
+| E6a, noisy semantics + fusion | 1.00 / 0.517 / 20.5 | 1.00 / 0.521 / 16.6 | -3.9 [-6.0, -1.9], 0.009 | 1.00 / 0.555 / 15.3 | -5.2 [-7.3, -3.2], 0.002 |
+| E6b, noisy semantics, no fusion | 0.85 / 0.291 / 45.5 | 0.98 / 0.395 / 26.6 | -19.0 [-25.3, -13.1], 0.002 | 0.98 / 0.389 / 27.2 | -18.3 [-24.9, -12.1], 0.002 |
+| E5 + E6, drops + delay + noise + fusion | 1.00 / 0.497 / 21.4 | 1.00 / 0.500 / 18.8 | -2.6 [-4.8, -0.5], 0.393 | 1.00 / 0.479 / 20.9 | -0.4 [-3.3, +2.6], 1.000 |
+
+![robustness](results/analysis/figures/robustness.png)
+
+- Where it was trained, the full model needs about 3 fewer decisions than the semantic frontier
+  baseline (14.7 against 18.1, about 19% less), and the two trainings agree (-3.4 and -3.1).
+- Team size: the gain grows with 8 robots (-4.7 and -5.1) and disappears with 2. The policy seems
+  to have learned mostly how to spread a team, which matters more when the team is large.
+- Noise: with noisy labels and fusion the policy stays ahead (-3.9 and -5.2). Without fusion the
+  baseline fails 15% of the episodes and the policy needs 19 fewer decisions.
+- Communication: with a 20 m range or with 50% drops and a 2-step delay the gain shrinks and is no
+  longer significant. On the drops setting the two trainings differ by 2 steps (-1.2 and -3.1), a
+  first measure of run-to-run variance.
+- SPL improves much less than steps (+0.018 in the training setting, not significant): the gain is in
+  the time the team needs to find the target, not in the path of the robot that reaches it.
+
+### Ablations (E2a, E2b, E4)
+
+Paired difference in decision steps, ablation - full model (RTX 5070 run), 95% interval and
+Holm-corrected p; negative = the ablation is faster. The table shows five of the eight settings; all
+of them, with SPL, are in [`results/analysis/tables/ablations.md`](results/analysis/tables/ablations.md).
+
+| setting | no prior (E2a) | no prior, no rooms (E2b) | plain SAC critic (E4) |
+|---|---|---|---|
+| ideal, 4 robots | +0.7 [-0.7, +2.3], 1.000 | +0.5 [-0.8, +1.8], 1.000 | -0.2 [-1.7, +1.3], 1.000 |
+| 2 robots | -2.6 [-6.4, +0.5], 1.000 | -3.1 [-6.8, 0.0], 1.000 | -1.6 [-5.5, +2.0], 1.000 |
+| 8 robots | -0.1 [-0.7, +0.3], 1.000 | -0.2 [-0.7, +0.4], 1.000 | -0.5 [-1.0, 0.0], 1.000 |
+| noisy semantics, no fusion | +1.1 [-3.4, +5.5], 1.000 | +8.8 [+4.0, +14.1], 0.018 | -1.8 [-6.3, +3.1], 1.000 |
+| drops + delay + noise | +3.0 [+1.1, +4.9], 0.056 | +2.6 [+0.6, +4.9], 0.336 | +1.5 [-0.5, +3.8], 1.000 |
+
+![ablations](results/analysis/figures/ablation_paired.png)
+
+- **Semantics.** With perfect perception, removing the prior (E2a), or the prior and the room labels
+  (E2b), changes nothing measurable, and both ablations still beat the semantic frontier baseline by
+  about 3 steps. Most of the policy's gain therefore comes from learned coordination, not from the
+  semantic features. Semantics starts to matter when perception degrades: without fusion the model
+  without room labels needs 8.8 more decisions and succeeds in 93% of the episodes (98% for the full
+  model); with drops, delay and noise together the model without the prior needs 3.0 more
+  (p = 0.056).
+- **Critic.** The plain SAC critic (no privileged information, no attention over the other robots)
+  needs as many steps as the full model and reaches a higher SPL in several settings, significant
+  with 8 robots (+0.042, p = 0.020) and with noisy semantics (+0.077 and +0.088, p = 0.001 and
+  0.005). It also trains faster (1.5 h against 2.3-2.4 h). In this setting the privileged and
+  attentive critic of MARVEL brings no benefit.
+- **Caveat.** Each configuration has one training run. The tests above measure the variability
+  across test episodes, not across trainings, and the two full-model runs differ by up to 2 steps in
+  the degraded-channel settings. A second seed per configuration is the next step.
 
 ### Heuristic baselines
 
@@ -301,7 +349,9 @@ the reference platform; `python scripts/check_platform.py` tells in 15 seconds w
 the same episodes. Numbers in this README before 10 December were measured on macOS and are
 superseded.
 
-Per-episode results are in `results/` (CSV files, markdown summaries, `e1_suite.md`).
+Per-episode results are in `results/` (CSV files, markdown summaries, `<run>_suite.md`). The Windows
+PC used for the `e1_pc`, `e2a`, `e2b` and `e4` runs passes `check_platform.py` and reproduced the
+Linux episodes exactly (100 of 100, policy and baseline).
 
 ## Repository layout
 
@@ -338,8 +388,11 @@ runs/                      checkpoints, TensorBoard logs, GIFs (git-ignored), e.
 Phase 1 (ground truth, synchronized):
 - [x] semantic simulator, decentralized pipeline, baselines, training pipeline
 - [x] train the policy on the GPU and compare with the baselines
-- [ ] ablations: E2a `--no-prior`, E2b `--no-prior --no-room`, E4 `--train-algo 0` (about 4,000 episodes each, like E1)
+- [x] ablations: E2a `--no-prior`, E2b `--no-prior --no-room`, E4 `--train-algo 0` (about 4,000 episodes each, like E1)
 - [x] generalization to other team sizes (train with 4, test with 2 and 8)
+- [ ] a second training seed for every configuration (`--seed 1`), to separate real effects from run-to-run variance
+- [ ] test-time feature ablation: the full model evaluated with prior and room columns zeroed, without retraining
+- [ ] a harder setting where semantics should matter with perfect perception (2 robots in training, narrower FoV)
 - [ ] generalization to other FoV / sensor range
 
 Phase 2 (optional):
@@ -350,8 +403,8 @@ Phase 2 (optional):
 
 Questions worth answering in the report: does the learned policy split the team between promising
 rooms better than claims on frontiers do? How much of the gain comes from the prior versus the
-room labels? How does performance degrade with the channel, and does training under a bad channel
-help?
+room labels (first answer: little with perfect perception, more when perception is noisy)? How does
+performance degrade with the channel (the gain shrinks), and does training under a bad channel help?
 
 ## Reading list
 

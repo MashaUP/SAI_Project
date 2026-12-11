@@ -17,7 +17,7 @@ Phase 2 (E5/E6): degraded channel (`COMM_RANGE`, `COMM_DROP_PROB`, `COMM_DELAY`)
 observations (`ROOM_NOISE_PROB`, `OBJ_FN_PROB`, `OBJ_FP_PROB`, `SEMANTIC_FUSION` per-class majority
 count fusion in `LocalBelief.fuse`) are implemented and off by default (`0.0`).
 
-Progress: E1 trained to 4,004 episodes on Colab T4 (`scripts/colab_train.ipynb`, two sessions of about 5 h); the checkpoint lives in `runs/e1/` (git-ignored, also on the team Drive). Its full evaluation suite (E1, E3 2/8 robots, E5, E6, E5+E6) is in `results/e1_*.csv` and `results/e1_suite.md`, measured on the x86-64 Linux reference (see Reproducibility). Remaining: E2a / E2b / E4 training runs (`--no-prior`, `--no-prior --no-room`, `--train-algo 0`), their suites, report, presentation.
+Progress (11 December): E1 trained to 4,004 episodes on Colab T4 (`runs/e1/`) and again on the RTX 5070 (`runs/e1_pc/`, batch 128, the reference for the ablations); ablations E2a (`--no-prior`), E2b (`--no-prior --no-room`) and E4 (`--train-algo 0`) trained on the RTX 5070. Every run is evaluated in all 8 settings (`results/<run>_*.csv`, `results/<run>_suite.md`) on platforms that reproduce the x86-64 Linux reference (see Reproducibility), and `results/analysis/` holds the report tables and figures. Remaining: a second seed per configuration (`--seed 1`, run names `<run>_s1`), report, presentation.
 
 See `README.md` for the full design and `progetto.md` for the project plan.
 
@@ -155,5 +155,7 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   system RAM ("shared GPU memory") and every update gets about ten times slower. Batches have
   different graph sizes, so PyTorch's block cache grows until that happens. On the RTX 5070 Laptop
   (8 GB) batch 256 never fits and batch 128 slowed from 0.4 s to 3.5 s per update after ~200
-  episodes. Use `--batch-size 128 --gpu-mem-fraction 0.8` there (0.48 s per update, 6.2 GB stable).
-  TensorBoard logs `Speed/update_seconds` and `Speed/gpu_reserved_gb` to spot it.
+  episodes. Use `--batch-size 128 --gpu-mem-fraction 0.85` there (about 0.5 s per update, 6.3 GB
+  stable; E4 0.33 s). With the cap a real out-of-memory error replaces the slowdown: `train.py`
+  drops that batch, empties the cache and samples again (`Speed/oom_dropped_batches`, zero in all
+  runs so far). TensorBoard logs `Speed/update_seconds` and `Speed/gpu_reserved_gb` to spot it.
