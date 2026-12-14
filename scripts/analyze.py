@@ -5,9 +5,11 @@ in runs/. Run it from the repository root once the evaluations are done:
     python scripts/analyze.py                      # everything, written to results/analysis/
     python scripts/analyze.py --reference e1       # full model the ablations are compared with
     python scripts/analyze.py --no-training        # skip the TensorBoard part (no runs/ folder)
+    python scripts/analyze.py --budget 32          # same analysis with a 32-decision limit -> results/analysis_budget32/
 
 Inputs
   results/<tag>_<setting>.csv   policy of runs/<tag> and the semantic baseline (scripts/eval_suite.py)
+  results/<tag>_z<f>_<setting>.csv   the same policy with features zeroed at test time (zprior, zsem)
   results/baselines.csv, comm_*.csv, no_claims.csv   baseline-only files
   runs/<tag>/tb/events.*        training logs; the files of a resumed run are merged
 
@@ -23,8 +25,19 @@ poses), so comparisons are paired by episode. For steps and SPL: mean difference
 bootstrap interval (percentile, 10,000 resamples) and a two-sided sign-flip permutation test on the
 same mean (20,000 permutations), so interval and p-value always agree. For success: exact McNemar
 test. p-values are Holm-corrected inside each family of comparisons (ablations vs the full model,
-policies vs the semantic frontier, claims on vs off). A single mean carries a 95% t interval, a
-success rate a Wilson interval. Failed episodes count with the step limit (128 decisions) and SPL 0.
+policies vs the semantic frontier, semantics checks, claims on vs off). A single mean carries a 95% t
+interval, a success rate a Wilson interval. Failed episodes count with the step limit (128 decisions,
+or --budget) and SPL 0.
+
+Step budget. The policy has no notion of time, so stopping an episode at L decisions changes nothing
+before L: an episode is a success within L if and only if it succeeded in at most L steps. --budget L
+therefore recomputes every result for a tighter limit from the same files (checked against a real
+evaluation with --max-steps 32: 100 of 100 episodes identical).
+
+Semantics checks. Two test-time interventions on models trained with semantic features: zeroing the
+features (files <tag>_zprior_*, <tag>_zsem_*, compared with <tag> on the same episodes) and shuffling
+the room labels (settings shuffled / n2_shuffled, compared with ideal / n2 for the same planner: the
+episodes are the same, only the room labels change).
 The intervals are not adjusted for multiple comparisons, the p-values are. Wilcoxon signed-rank
 p-values are also written to data/paired.csv. Random draws use a fixed seed.
 """
@@ -72,7 +85,11 @@ METHODS = {
     'semantic_noclaims': Method('Semantic frontier, no claims', 'Semantic, no claims', '#5c5c5c', 'p', 'baseline'),
     'nearest_noclaims': Method('Nearest frontier, no claims', 'Nearest, no claims', '#a0a0a0', 'h', 'baseline'),
 }
-SPARE = [('#ee7fac', '<'), ('#ec4647', '>'), ('#6a4ce2', '8')]  # runs not listed above
+SPARE = [('#6a4ce2', '8'), ('#ee7fac', '<'), ('#ec4647', '>')]  # runs not listed above
+# test-time variants of a trained model: <tag>_z<what>, features zeroed at evaluation
+TEST_VARIANTS = {'zprior': ('prior zeroed at test', '#ee7fac', '<'),
+                 'zsem': ('prior and rooms zeroed at test', '#ec4647', '>'),
+                 'zroom': ('rooms zeroed at test', '#9c6b30', 'p')}
 ABLATIONS = ['e2a', 'e2b', 'e4']
 BASELINES = ['semantic', 'nearest']
 
@@ -94,16 +111,31 @@ SETTING_LABEL = {
     'noise_fusion': 'Noisy semantics, fusion',
     'noise_nofusion': 'Noisy semantics, no fusion',
     'comm_noise': 'Drops, delay and noise',
+    'shuffled': 'Shuffled room labels, 4 robots',
+    'n2_shuffled': 'Shuffled room labels, 2 robots',
 }
+SHUFFLED = {'shuffled': 'ideal', 'n2_shuffled': 'n2'}  # shuffled setting -> the same episodes, true labels
 TEAM_SETTINGS = {2: 'n2', 4: 'ideal', 8: 'n8'}
-FAIL_STEPS = 128
 METRIC = {'success': 'Success rate', 'spl': 'SPL', 'steps': 'Steps to find the target'}
+
+
+def test_variant(name):
+    """(base tag, variant) for a test-time variant such as e1_pc_zsem, else None."""
+    m = re.fullmatch(r'(.+)_(' + '|'.join(TEST_VARIANTS) + ')', name)
+    return (m.group(1), m.group(2)) if m else None
 
 
 def method(name):
     if name not in METHODS:
-        color, marker = SPARE[len([m for m in METHODS if m not in METHODS_BUILTIN]) % len(SPARE)]
-        METHODS[name] = Method(name, name, color, marker, name)
+        tv = test_variant(name)
+        if tv and tv[0] in METHODS:
+            what, color, marker = TEST_VARIANTS[tv[1]]
+            base = METHODS[tv[0]]
+            METHODS[name] = Method(f'{base.label}, {what}', f'{base.short}, {what}', color, marker,
+                                   f'{base.experiment}, test')
+        else:
+            color, marker = SPARE[len([m for m in METHODS if m not in METHODS_BUILTIN]) % len(SPARE)]
+            METHODS[name] = Method(name, name, color, marker, name)
     return METHODS[name]
 
 
@@ -117,7 +149,9 @@ FLAG_TO_FIELD = {'--n-agents': ('n_agents', int), '--comm-range': ('comm_range',
                  '--comm-drop': ('comm_drop', float), '--comm-delay': ('comm_delay', int),
                  '--room-noise': ('room_noise', float), '--obj-fn': ('obj_fn', float), '--obj-fp': ('obj_fp', float)}
 DEFAULT_PARAMS = {'n_agents': 4, 'comm_range': None, 'comm_drop': 0.0, 'comm_delay': 0, 'room_noise': 0.0,
-                  'obj_fn': 0.0, 'obj_fp': 0.0, 'semantic_fusion': True, 'fov': 120.0, 'sensor_range': 10.0}
+                  'obj_fn': 0.0, 'obj_fp': 0.0, 'semantic_fusion': True, 'fov': 120.0, 'sensor_range': 10.0,
+                  'room_shuffle': False, 'max_steps': 128}
+BOOLEAN_FLAGS = {'--no-fusion': ('semantic_fusion', False), '--shuffle-rooms': ('room_shuffle', True)}
 
 
 def setting_params(cli):
@@ -125,8 +159,9 @@ def setting_params(cli):
     params = dict(DEFAULT_PARAMS)
     i = 0
     while i < len(cli):
-        if cli[i] == '--no-fusion':
-            params['semantic_fusion'] = False
+        if cli[i] in BOOLEAN_FLAGS:
+            field, value = BOOLEAN_FLAGS[cli[i]]
+            params[field] = value
             i += 1
             continue
         field, cast = FLAG_TO_FIELD[cli[i]]
@@ -143,7 +178,10 @@ def row_params(row):
     return {'n_agents': num('n_agents', int), 'comm_range': num('comm_range'), 'comm_drop': num('comm_drop'),
             'comm_delay': num('comm_delay', int), 'room_noise': num('room_noise'), 'obj_fn': num('obj_fn'),
             'obj_fp': num('obj_fp'), 'semantic_fusion': row.get('semantic_fusion', 'True') == 'True',
-            'fov': num('fov'), 'sensor_range': num('sensor_range')}
+            'fov': num('fov'), 'sensor_range': num('sensor_range'),
+            # columns added on 14 December; older files are unshuffled runs with the 128-step limit
+            'room_shuffle': row.get('room_shuffle', 'False') == 'True',
+            'max_steps': num('max_steps', int) or 128}
 
 
 def setting_of(row):
@@ -162,10 +200,12 @@ NUMERIC = ('success', 'spl', 'steps', 'makespan_dist', 'total_dist', 'reach_dist
 class Results:
     """Episodes indexed by method, setting and source file: data[(method, setting)][source][map] = row."""
 
-    def __init__(self, results_dir):
+    def __init__(self, results_dir, budget=None):
         self.data = {}
         self.tags = []
         self.skipped = []
+        self.unknown_setting = 0
+        self.budget = budget
         files = []
         for path in sorted(glob.glob(os.path.join(results_dir, '*.csv'))):
             with open(path, newline='') as f:
@@ -200,8 +240,14 @@ class Results:
                 name = planner + ('_noclaims' if stem.startswith('no_claims') else '')
             setting = setting_of(r)
             if setting is None:
+                self.unknown_setting += 1
                 continue
             row = {k: float(r[k]) if r.get(k, '') not in ('', 'None') else np.nan for k in NUMERIC}
+            if self.budget:
+                # exact: the trajectory before the limit does not depend on the limit
+                if not (row['success'] > 0.5 and row['steps'] <= self.budget):
+                    row['success'], row['spl'] = 0.0, 0.0
+                row['steps'] = min(row['steps'], self.budget)
             self.data.setdefault((name, setting), {}).setdefault(stem, {})[int(r['map'])] = row
 
     def check_duplicates(self):
@@ -555,14 +601,18 @@ class Analysis:
     def __init__(self, args):
         self.args = args
         self.out = args.out
-        self.res = Results(args.results)
+        self.limit = args.budget or 128
+        self.res = Results(args.results, budget=args.budget)
         self.tables = Tables(self.out)
         self.figs = Figures(self.out)
         self.paired_rows = []  # every paired test, for data/paired.csv
         self.cmp = {}
-        self.policies = self.res.policies()
-        for t in self.policies:
+        all_policies = self.res.policies()
+        for t in sorted(all_policies, key=lambda t: test_variant(t) is not None):  # bases before variants
             method(t)
+        # test-time variants (features zeroed at evaluation) are analysed apart from trained models
+        self.variants = [t for t in all_policies if test_variant(t)]
+        self.policies = [t for t in all_policies if t not in self.variants]
         self.ref = args.reference or ('e1_pc' if self.res.has('e1_pc', 'ideal') else 'e1')
         self.ablations = [t for t in ABLATIONS if t in self.policies and t != self.ref]
         others = [t for t in self.policies if t not in ABLATIONS and t not in ('e1', 'e1_pc')]
@@ -579,9 +629,25 @@ class Analysis:
         src = self.res.source(a, setting) if a in self.policies else None
         return paired(self.res.get(a, setting, prefer=src), self.res.get(b, setting, prefer=src))
 
+    def semantics_comparisons(self):
+        """Test-time checks: (kind, method, setting) -> paired comparison.
+        zeroed: variant - its trained model, same setting. shuffled: shuffled labels - true labels,
+        same planner and same episodes."""
+        out = {}
+        for v in self.variants:
+            base = test_variant(v)[0]
+            for setting in SETTINGS:
+                if self.res.has(v, setting) and self.res.has(base, setting):
+                    out[('zeroed', v, setting)] = paired(self.res.get(v, setting), self.res.get(base, setting))
+        for name in self.policies + BASELINES:
+            for shuffled, normal in SHUFFLED.items():
+                if self.res.has(name, shuffled) and self.res.has(name, normal):
+                    out[('shuffled', name, normal)] = paired(self.res.get(name, shuffled), self.res.get(name, normal))
+        return out
+
     def compute_comparisons(self):
         """Every paired comparison once, Holm-corrected per family and per metric."""
-        fam = {'ablation': {}, 'policy_vs_semantic': {}, 'claims': {}}
+        fam = {'ablation': {}, 'policy_vs_semantic': {}, 'claims': {}, 'semantics': self.semantics_comparisons()}
         for setting in SETTINGS:
             for name in self.ablations:
                 if self.res.has(name, setting) and self.res.has(self.ref, setting):
@@ -600,9 +666,15 @@ class Analysis:
                 keys = list(comps)
                 for key, p in zip(keys, holm([comps[key][k]['p'] for key in keys]) if keys else []):
                     comps[key][k]['p_holm'] = float(p)
-            for (name, setting), c in comps.items():
-                a = name + '_noclaims' if family == 'claims' else name
-                b = {'ablation': self.ref, 'policy_vs_semantic': 'semantic', 'claims': name}[family]
+            for key, c in comps.items():
+                if family == 'semantics':
+                    kind, name, setting = key
+                    a = name if kind == 'zeroed' else f'{name} (shuffled labels)'
+                    b = test_variant(name)[0] if kind == 'zeroed' else name
+                else:
+                    name, setting = key
+                    a = name + '_noclaims' if family == 'claims' else name
+                    b = {'ablation': self.ref, 'policy_vs_semantic': 'semantic', 'claims': name}[family]
                 for k in ('steps', 'spl', 'success'):
                     self.paired_rows.append({
                         'family': family, 'a': a, 'b': b, 'setting': setting, 'metric': k, 'n': c['n'],
@@ -619,6 +691,12 @@ class Analysis:
             lines.append(f'{METHODS[name].label} vs {lower_first(METHODS[self.ref].label)}, {SETTING_LABEL[setting]}: '
                          f'steps {f_diff(c["steps"], 1)} (p {f_p(c["steps"]["p_holm"])}), '
                          f'SPL {f_diff(c["spl"], 3)} (p {f_p(c["spl"]["p_holm"])})')
+        for (kind, name, setting), c in self.cmp['semantics'].items():
+            what = (lower_first(METHODS[name].label) + ' vs trained features' if kind == 'zeroed'
+                    else f'{METHODS[name].label}, shuffled room labels vs true labels')
+            lines.append(f'{what[:1].upper() + what[1:]}, {SETTING_LABEL[setting]}: steps {f_diff(c["steps"], 1)} '
+                         f'(p {f_p(c["steps"]["p_holm"])}), SPL {f_diff(c["spl"], 3)} (p {f_p(c["spl"]["p_holm"])}), '
+                         f'success {signed(100 * c["success"]["mean"], 0)} pp')
         for (name, setting), c in self.cmp['policy_vs_semantic'].items():
             if name in self.full:
                 s = c['steps']
@@ -645,7 +723,7 @@ class Analysis:
         if rows:
             self.tables.write('overview_ideal', 'Test results, 4 robots, ideal channel (100 test maps)', header, rows,
                               note='Mean ± half-width of the 95% t interval. Steps: decisions until a robot reaches '
-                                   'the target (128 when it fails). Team distance: path length summed over robots.')
+                                   f'the target ({self.limit} when it fails). Team distance: path length summed over robots.')
 
     def table_ablations(self):
         if not self.cmp['ablation']:
@@ -698,6 +776,59 @@ class Analysis:
                                'sign-flip permutation test on the mean, Holm-corrected over all policy vs semantic '
                                'comparisons. Fewer / equal / more: share of episodes in which the policy needs fewer, '
                                'as many or more steps.')
+
+    def table_semantics_check(self):
+        comps = self.cmp.get('semantics', {})
+        if not comps:
+            return
+        header = ['Planner', 'Change at test time', 'Robots', 'Steps\nbefore', 'Steps\nafter', 'Δ steps\n[95% CI]', 'p',
+                  'Δ SPL\n[95% CI]', 'p', 'Δ success\n(pp)']
+        zeroed, shuffled = [], []
+        for (kind, name, setting), c in comps.items():
+            if kind == 'zeroed':
+                base, what = test_variant(name)
+                before, after = self.res.get(base, setting), self.res.get(name, setting)
+                planner, change = METHODS[base].label, TEST_VARIANTS[what][0].replace(' at test', '')
+            else:
+                shuffled_setting = next(k for k, v in SHUFFLED.items() if v == setting)
+                before, after = self.res.get(name, setting), self.res.get(name, shuffled_setting)
+                planner, change = METHODS[name].label, 'room labels shuffled'
+            row = [planner, change, str(SETTING_PARAMS[setting]['n_agents']), f'{describe(before)["steps"][0]:.1f}',
+                   f'{describe(after)["steps"][0]:.1f}', f_diff(c['steps'], 1), f_p(c['steps']['p_holm']),
+                   f_diff(c['spl'], 3), f_p(c['spl']['p_holm']), signed(100 * c['success']['mean'], 0)]
+            (zeroed if kind == 'zeroed' else shuffled).append(row)
+        groups = [(t, r) for t, r in (('Semantic features zeroed at test, same trained model', zeroed),
+                                      ('Room labels shuffled at test, same episodes', shuffled)) if r]
+        self.tables.write('semantics_check', 'Does the policy use the semantics? Test-time checks, paired by episode',
+                          header, None, groups=groups,
+                          note='Δ = after - before on the same episode, 95% bootstrap interval; p: sign-flip permutation '
+                               'test, Holm-corrected over the table. Zeroed: the prior (relevance, semantic utility) and, '
+                               'with rooms, the room one-hot are set to zero for a model trained with them. Shuffled: every '
+                               'non-corridor room type is replaced by another one, so objects are no longer in the rooms '
+                               'the prior expects; building, objects, target and start poses are unchanged.')
+
+    def table_success_budget(self, budgets=(16, 24, 32, 48, 64, 128)):
+        """Success rate if the episode limit were L decisions, for several L (exact, see the docstring)."""
+        if self.args.budget:
+            return
+        names = self.main + [t for t in self.full if t not in self.main] + BASELINES
+        header = ['Method'] + [f'{b} steps' for b in budgets]
+        groups = []
+        for setting in ('ideal', 'n2', 'n8'):
+            rows = []
+            for name in names:
+                eps = list(self.res.get(name, setting).values())
+                if not eps:
+                    continue
+                ok = lambda b: np.mean([e['success'] > 0.5 and e['steps'] <= b for e in eps])
+                rows.append([METHODS[name].label] + [f'{100 * ok(b):.0f}%' for b in budgets])
+            if rows:
+                groups.append((SETTING_LABEL[setting], rows))
+        if groups:
+            self.tables.write('success_budget', 'Success rate for tighter step limits', header, None, groups=groups,
+                              note='Share of the 100 test episodes solved within L decisions. The policy has no notion '
+                                   'of time, so this equals an evaluation with --max-steps L (checked on 100 episodes). '
+                                   'Every table and figure can be redone for one limit with analyze.py --budget L.')
 
     def table_team_size(self):
         names = [n for n in self.main + BASELINES if any(self.res.has(n, s) for s in TEAM_SETTINGS.values())]
@@ -821,18 +952,41 @@ class Analysis:
         fig.tight_layout(w_pad=1.5)
         self.figs.save(fig, name, caption)
 
-    def fig_ablation_paired(self):
+    def fig_ablation_paired(self, settings=None, name='ablation_paired', extra=''):
         items = []
-        for setting in SETTINGS:
+        for setting in settings or SETTINGS:
             block = [(METHODS[n].short, n, self.cmp['ablation'][(n, setting)]) for n in self.ablations
                      if (n, setting) in self.cmp['ablation']]
             if block:
                 items.append(SETTING_LABEL[setting])
                 items += block
-        self.forest(items, 'Δ steps (ablation - full)', 'Δ SPL (ablation - full)', 'ablation_paired',
+        self.forest(items, 'Δ steps (ablation - full)', 'Δ SPL (ablation - full)', name,
                     f'Ablations against the {lower_first(METHODS[self.ref].label)}: mean paired difference per '
                     'episode with 95% bootstrap interval. Left of zero in steps and right of zero in SPL favour the '
-                    'ablation. Only the ideal 4-robot setting was seen in training.', list(SETTING_LABEL.values()))
+                    'ablation. Only the ideal 4-robot setting was seen in training.' + extra, list(SETTING_LABEL.values()))
+
+    def fig_semantics_check(self):
+        comps = self.cmp.get('semantics', {})
+        if not comps:
+            return
+        items = []
+        zeroed = [(k, c) for k, c in comps.items() if k[0] == 'zeroed']
+        shuffled = [(k, c) for k, c in comps.items() if k[0] == 'shuffled']
+        headers = ['Features zeroed at test (full model)', 'Room labels shuffled at test']
+        if zeroed:
+            items.append(headers[0])
+            for (_, name, setting), c in zeroed:
+                what = TEST_VARIANTS[test_variant(name)[1]][0].replace(' zeroed at test', '')
+                items.append((f'{what}, {SETTING_PARAMS[setting]["n_agents"]} robots', name, c))
+        if shuffled:
+            items.append(headers[1])
+            for (_, name, setting), c in shuffled:
+                items.append((f'{METHODS[name].short}, {SETTING_PARAMS[setting]["n_agents"]} robots', name, c))
+        self.forest(items, 'Δ steps (after - before)', 'Δ SPL (after - before)', 'semantics_check',
+                    'Does the policy use the semantics? Mean paired difference per episode with 95% bootstrap interval '
+                    'when the semantic features are zeroed (top) or the room labels are shuffled (bottom) at test time. '
+                    'Right of zero in steps and left of zero in SPL mean that the change hurts, i.e. the planner was '
+                    'using that information.', headers)
 
     def fig_team_size(self):
         names = [n for n in self.main + BASELINES if sum(self.res.has(n, s) for s in TEAM_SETTINGS.values()) >= 2]
@@ -898,30 +1052,38 @@ class Analysis:
                        'Only the ideal 4-robot setting was seen in training.')
 
     def fig_steps_ecdf(self):
-        names = [n for n in self.main + BASELINES if self.res.has(n, 'ideal')]
-        if len(names) < 2:
+        settings = [st for st in ('ideal', 'n2', 'n8') if sum(self.res.has(n, st) for n in self.main + BASELINES) >= 2]
+        if not settings:
             return
         plt = self.figs.plt
-        fig, ax = plt.subplots(figsize=(TEXT_WIDTH * 0.62, 2.6))
-        xmax = 0
-        for n in names:
-            steps = np.sort([r['steps'] for r in self.res.get(n, 'ideal').values()])
-            y = np.arange(1, len(steps) + 1) / len(steps)
-            ok = steps < FAIL_STEPS
-            xmax = max(xmax, np.percentile(steps[ok], 98) if ok.any() else 0)
-            m = METHODS[n]
-            ax.step(np.r_[0, steps[ok]], np.r_[0, y[ok]], where='post', color=m.color, lw=1.6)
-            if ok.any():
-                ax.plot(steps[ok][-1], y[ok][-1], marker=m.marker, ms=5, color=m.color, mec='white', mew=0.8)
-        ax.set_xlim(0, xmax * 1.05)
-        ax.set_ylim(0, 1.02)
-        ax.set_xlabel('steps to find the target')
-        ax.set_ylabel('share of episodes solved')
-        ax.legend(handles=legend_handles(names, line=True), loc='lower right')
-        fig.tight_layout()
-        self.figs.save(fig, 'steps_ecdf', 'Cumulative distribution of the steps needed to find the target, 4 robots, '
-                       'ideal channel: share of the 100 test episodes solved within a given number of decisions. A '
-                       'curve that stays below 1 has failed episodes (128-step limit, outside the plot).')
+        fig, axes = plt.subplots(1, len(settings), figsize=(TEXT_WIDTH, 2.5), sharey=True, squeeze=False)
+        shown = []
+        for ax, setting in zip(axes[0], settings):
+            names = [n for n in self.main + BASELINES if self.res.has(n, setting)]
+            xmax = 0
+            for n in names:
+                eps = list(self.res.get(n, setting).values())
+                solved = np.sort([e['steps'] for e in eps if e['success'] > 0.5])
+                if not len(solved):
+                    continue
+                y = np.arange(1, len(solved) + 1) / len(eps)
+                xmax = max(xmax, np.percentile(solved, 98))
+                m = METHODS[n]
+                ax.step(np.r_[0, solved], np.r_[0, y], where='post', color=m.color, lw=1.6)
+                ax.plot(solved[-1], y[-1], marker=m.marker, ms=5, color=m.color, mec='white', mew=0.8)
+                if n not in shown:
+                    shown.append(n)
+            ax.set_xlim(0, min(self.limit, xmax * 1.05))
+            ax.set_ylim(0, 1.02)
+            ax.set_title(SETTING_LABEL[setting])
+            ax.set_xlabel('step limit (decisions)')
+        axes[0][0].set_ylabel('share of episodes solved')
+        fig.legend(handles=legend_handles(shown, line=True), loc='upper center', ncol=min(len(shown), 6),
+                   bbox_to_anchor=(0.5, 1.09))
+        fig.tight_layout(w_pad=1.2)
+        self.figs.save(fig, 'steps_ecdf', 'Success rate as a function of the step limit: share of the 100 test episodes '
+                       'solved within a given number of decisions (equivalent to evaluating with that limit). Curves '
+                       f'that stay below 1 have episodes not solved within {self.limit} decisions.')
 
     def fig_episode_scatter(self):
         settings = [s for s in ('ideal', 'n2', 'n8') if self.res.has(self.ref, s) and self.res.has('semantic', s)]
@@ -932,7 +1094,7 @@ class Analysis:
                                  squeeze=False)
         rng = np.random.default_rng(0)
         m = METHODS[self.ref]
-        ticks = [2, 4, 8, 16, 32, 64, 128]
+        ticks = [t for t in (2, 4, 8, 16, 32, 64, 128) if t <= self.limit]
         for ax, s in zip(axes[0], settings):
             src = self.res.source(self.ref, s)
             a, b = self.res.get(self.ref, s), self.res.get('semantic', s, prefer=src)
@@ -940,7 +1102,8 @@ class Analysis:
             x = np.array([b[k]['steps'] for k in common], dtype=float)
             y = np.array([a[k]['steps'] for k in common], dtype=float)
             jit = lambda v: v * np.exp(rng.uniform(-0.06, 0.06, len(v)))  # ties stay visible on a log axis
-            ax.plot([1, 160], [1, 160], color='#8c8c8c', lw=0.9, zorder=1)
+            top = self.limit * 1.25
+            ax.plot([1, top], [1, top], color='#8c8c8c', lw=0.9, zorder=1)
             ax.scatter(jit(x), jit(y), s=16, color=m.color, edgecolors='white', linewidths=0.6, alpha=0.85, zorder=3)
             ax.set_xscale('log', base=2)
             ax.set_yscale('log', base=2)
@@ -948,8 +1111,8 @@ class Analysis:
                 axis.set_major_locator(plt.FixedLocator(ticks))
                 axis.set_major_formatter(plt.FixedFormatter([str(t) for t in ticks]))
                 axis.set_minor_locator(plt.NullLocator())
-            ax.set_xlim(1.6, 160)
-            ax.set_ylim(1.6, 160)
+            ax.set_xlim(1.6, top)
+            ax.set_ylim(1.6, top)
             ax.set_aspect('equal')
             ax.set_title(SETTING_LABEL[s])
             ax.set_xlabel('semantic frontier, steps')
@@ -960,7 +1123,7 @@ class Analysis:
         fig.tight_layout(w_pad=1.2)
         self.figs.save(fig, 'episode_scatter', f'Steps per test episode, {m.label.lower()} against the semantic '
                        'frontier on the same episode (log scale, small jitter so ties stay visible). Points below the '
-                       'diagonal are episodes the policy solves sooner; 128 steps is a failure.')
+                       f'diagonal are episodes the policy solves sooner; {self.limit} steps is a failure.')
 
     def fig_baselines(self):
         rows = []
@@ -1124,6 +1287,10 @@ class Analysis:
     def write_summary(self):
         lines = ['# Analysis', '', 'Generated by `python scripts/analyze.py` from `results/*.csv` and `runs/*/tb`. '
                  'Tables are also in `tables/` (Markdown and LaTeX), figures in `figures/` (PDF and PNG).', '']
+        if self.args.budget:
+            lines += [f'**Step limit {self.args.budget}**: every episode not solved within {self.args.budget} decisions '
+                      f'counts as a failure (steps = {self.args.budget}, SPL = 0). Same evaluation files as '
+                      '`results/analysis/`, see the step-budget note in `scripts/analyze.py`.', '']
         if self.res.conflicts:
             lines += ['## Warnings', '']
             for name, setting, a, b, n, total in self.res.conflicts:
@@ -1154,17 +1321,26 @@ class Analysis:
                 print(f'WARNING {name}/{setting}: only {n} of {full_n} episodes (evaluation still running?)')
         if self.res.skipped:
             print(f'WARNING policy rows without a run tag ignored in: {", ".join(sorted(set(self.res.skipped)))}')
+        if self.res.unknown_setting:
+            print(f'note: {self.res.unknown_setting} rows from settings outside eval_suite.SETTINGS were ignored')
+        if self.args.budget:
+            print(f'step limit {self.args.budget}: every episode is cut at {self.args.budget} decisions')
         self.compute_comparisons()
         self.table_overview()
         self.table_ablations()
         self.table_policy_vs_semantic()
+        self.table_semantics_check()
+        self.table_success_budget()
         self.table_team_size()
         self.table_robustness()
         self.table_baselines()
-        runs = self.load_training()
+        runs = {} if self.args.budget else self.load_training()  # training logs do not depend on the limit
         self.table_training(runs)
         self.fig_overview()
         self.fig_ablation_paired()
+        self.fig_ablation_paired(('ideal', 'n2', 'n8', 'noise_nofusion', 'comm_noise'), 'ablation_paired_main',
+                                 ' Five of the test settings; all of them are in the ablation_paired figure.')
+        self.fig_semantics_check()
         self.fig_team_size()
         self.fig_robustness()
         self.fig_steps_ecdf()
@@ -1181,10 +1357,14 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--results', default=os.path.join(ROOT, 'results'), help='folder with the evaluation CSVs')
     p.add_argument('--runs', default=os.path.join(ROOT, 'runs'), help='folder with runs/<tag>/tb')
-    p.add_argument('--out', default=os.path.join(ROOT, 'results', 'analysis'))
+    p.add_argument('--out', help='output folder (default results/analysis, or results/analysis_budget<L>)')
     p.add_argument('--reference', help='full model the ablations are compared with (default e1_pc, else e1)')
     p.add_argument('--no-training', action='store_true', help='skip the TensorBoard logs')
-    return p.parse_args()
+    p.add_argument('--budget', type=int, help='step limit L: every episode not solved within L decisions is a failure')
+    args = p.parse_args()
+    if args.out is None:
+        args.out = os.path.join(ROOT, 'results', f'analysis_budget{args.budget}' if args.budget else 'analysis')
+    return args
 
 
 if __name__ == '__main__':

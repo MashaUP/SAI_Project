@@ -1,0 +1,7 @@
+# Store text files with LF in the repository whatever the platform that commits them (the csv module
+# writes CRLF, Windows checkouts convert to CRLF): diffs then show content changes only.
+* text=auto
+*.png binary
+*.pdf binary
+*.gif binary
+*.pth binary

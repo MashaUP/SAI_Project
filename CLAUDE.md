@@ -17,7 +17,7 @@ Phase 2 (E5/E6): degraded channel (`COMM_RANGE`, `COMM_DROP_PROB`, `COMM_DELAY`)
 observations (`ROOM_NOISE_PROB`, `OBJ_FN_PROB`, `OBJ_FP_PROB`, `SEMANTIC_FUSION` per-class majority
 count fusion in `LocalBelief.fuse`) are implemented and off by default (`0.0`).
 
-Progress (11 December): E1 trained to 4,004 episodes on Colab T4 (`runs/e1/`) and again on the RTX 5070 (`runs/e1_pc/`, batch 128, the reference for the ablations); ablations E2a (`--no-prior`), E2b (`--no-prior --no-room`) and E4 (`--train-algo 0`) trained on the RTX 5070. Every run is evaluated in all 8 settings (`results/<run>_*.csv`, `results/<run>_suite.md`) on platforms that reproduce the x86-64 Linux reference (see Reproducibility), and `results/analysis/` holds the report tables and figures. Remaining: a second seed per configuration (`--seed 1`, run names `<run>_s1`), report, presentation.
+Progress (14 December): E1 trained to 4,004 episodes on Colab T4 (`runs/e1/`) and again on the RTX 5070 (`runs/e1_pc/`, batch 128, the reference for the ablations); ablations E2a (`--no-prior`), E2b (`--no-prior --no-room`) and E4 (`--train-algo 0`) trained on the RTX 5070. Every run is evaluated in all suite settings (`results/<run>_*.csv`, `results/<run>_suite.md`) on platforms that reproduce the x86-64 Linux reference (see Reproducibility), including the supervisor's semantics checks (shuffled room labels; features zeroed at test, tags `e1_pc_zprior` / `e1_pc_zsem`); `results/analysis/` holds the report tables and figures and `results/analysis_budget32/` the same with a 32-decision limit. Remaining: a second seed per configuration (`--seed 1`, run names `<run>_s1`), report, presentation.
 
 See `README.md` for the full design and `progetto.md` for the project plan.
 
@@ -37,6 +37,10 @@ python evaluate.py --planners policy semantic --checkpoint runs/e1/model/checkpo
 python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1   # all report settings
 python scripts/check_platform.py               # does this machine reproduce results/? (15 s)
 python scripts/analyze.py                      # report tables + figures -> results/analysis/ (10 s)
+python scripts/analyze.py --budget 32          # same analysis with a 32-decision limit -> results/analysis_budget32/
+# semantics checks (test time only): shuffled room labels are suite settings (shuffled, n2_shuffled);
+# features zeroed on the full model go to a new tag
+python scripts/eval_suite.py --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc_zsem --zero-features prior room --planners policy --only ideal n2 n8
 tensorboard --logdir runs
 python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 ```
@@ -85,8 +89,9 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
    order as in the policy observation, so current node, neighbours and other robots' indices are
    valid for both networks. Keep it that way.
 4. **Same seed, same episode.** `SemanticEnv` uses separate random streams for building layout,
-   start poses and targets. The same seed must give the same building and target for every planner
-   and every team size, otherwise comparisons are not fair.
+   start poses and targets (plus semantic noise and the room-label shuffle, spawned after them so
+   they never shift the others). The same seed must give the same building and target for every
+   planner and every team size, otherwise comparisons are not fair.
 5. **Deterministic, order-independent rules.** Any rule that several robots evaluate on their own
    (conflict resolution, claims) must break ties with something global (coordinates, ids), never
    with the local node order: local graphs are built in different orders. A robot that loses a
@@ -112,6 +117,8 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   copy numbers by hand. Statistics are paired by episode (bootstrap interval, sign-flip permutation
   test, Holm per family); a new run tag `<tag>_<setting>.csv` is picked up automatically, add its
   label and color to `METHODS` in `scripts/analyze.py`.
+- Text files are written as UTF-8 explicitly (`encoding='utf-8'`): the Windows default (cp1252) breaks
+  the ± in the markdown summaries.
 - `evaluate.py` uses a process pool; macOS starts workers with spawn, so a module constant patched
   in the parent (e.g. `planners.CLAIM_RADIUS` for `no_claims`) does not reach them. Call
   `multiprocessing.set_start_method('fork')` first, or pass the value as a parameter.
@@ -135,6 +142,16 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   in `train.py` and `evaluate.py`). `SemanticEnv._packet_from_cells` corrupts labels with an
   independent RNG stream (preserving same-seed layouts) and `LocalBelief.fuse` uses per-class
   majority counts. Off by default (`0.0`).
+- **Semantics checks (does the policy use semantics?)**: two test-time interventions, no retraining.
+  `--shuffle-rooms` (`ROOM_LABEL_SHUFFLE`) maps every non-corridor room type to another one with a
+  per-episode derangement in `SemanticEnv._packet_from_cells`: same episode, wrong labels, so a
+  planner that ignores room labels (nearest frontier, E2b) gives identical episodes. `--zero-features
+  prior room` zeroes feature columns of a model trained with them (`check_feature_flags(..., zeroed)`
+  accepts exactly that difference); use a new tag `<tag>_zprior` / `<tag>_zsem`, which `analyze.py`
+  compares with `<tag>` on the same episodes.
+- **Step limit**: the policy has no notion of time, so a limit L can be applied after the fact
+  (success only if solved in at most L steps): `analyze.py --budget L`. Checked against a real run
+  with `--max-steps 32`; keep it that way (no time feature in the observation) or re-evaluate.
 - **Unsynchronized robots (phase 2)**: start from `COMM_DELAY` / `COMM_DROP_PROB`; true asynchrony
   needs robots that decide at different times (an event queue in `Episode.run`).
 - **New planner**: subclass `_FrontierPlanner` or implement `act(agent, obs, aux)` returning

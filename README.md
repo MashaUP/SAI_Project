@@ -203,6 +203,11 @@ python scripts/check_platform.py
 
 # every table and figure of the report from results/*.csv and runs/*/tb -> results/analysis/
 python scripts/analyze.py
+python scripts/analyze.py --budget 32   # the same with a 32-decision limit -> results/analysis_budget32/
+
+# does the policy use the semantics? (test time only, see "Results")
+python evaluate.py --planners policy semantic --checkpoint runs/e1_pc/model/checkpoint.pth --shuffle-rooms
+python scripts/eval_suite.py --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc_zsem --zero-features prior room --planners policy --only ideal n2 n8
 
 # phase 2 style tests: lossy channel, limited range, delays, noisy semantics
 python evaluate.py --planners semantic --comm-drop 0.5 --comm-delay 2
@@ -294,7 +299,7 @@ of them, with SPL, are in [`results/analysis/tables/ablations.md`](results/analy
 | noisy semantics, no fusion | +1.1 [-3.4, +5.5], 1.000 | +8.8 [+4.0, +14.1], 0.018 | -1.8 [-6.3, +3.1], 1.000 |
 | drops + delay + noise | +3.0 [+1.1, +4.9], 0.056 | +2.6 [+0.6, +4.9], 0.336 | +1.5 [-0.5, +3.8], 1.000 |
 
-![ablations](results/analysis/figures/ablation_paired.png)
+![ablations](results/analysis/figures/ablation_paired_main.png)
 
 - **Semantics.** With perfect perception, removing the prior (E2a), or the prior and the room labels
   (E2b), changes nothing measurable, and both ablations still beat the semantic frontier baseline by
@@ -311,6 +316,73 @@ of them, with SPL, are in [`results/analysis/tables/ablations.md`](results/analy
 - **Caveat.** Each configuration has one training run. The tests above measure the variability
   across test episodes, not across trainings, and the two full-model runs differ by up to 2 steps in
   the degraded-channel settings. A second seed per configuration is the next step.
+
+### Does the policy use the semantics? (test-time checks)
+
+Two interventions at test time, suggested by the supervisor, on models trained with the semantic
+features. **Zeroing**: the full model is evaluated with the prior columns (relevance, semantic
+utility), or the prior and the room one-hot, set to zero. **Shuffling**: every non-corridor room
+type is replaced by another one (a random derangement per episode, e.g. every kitchen is labelled
+bathroom), so objects are no longer in the rooms the prior expects. Building, objects, target and
+start poses do not change, so both checks are paired with the normal episodes of the same planner.
+Paired difference in decision steps, after - before (positive = the change hurts):
+
+| planner | change at test time | 4 robots | 2 robots |
+|---|---|---|---|
+| full model (RTX 5070) | prior zeroed | -0.2 [-1.1, +0.5] | -1.4 [-4.2, +0.4] |
+| full model (RTX 5070) | prior and rooms zeroed | +1.7 [+0.3, +3.4] | -0.2 [-4.0, +3.0] |
+| full model (RTX 5070) | room labels shuffled | +1.5 [-0.4, +4.0] | +4.8 [-0.4, +9.8] |
+| full model (Colab) | room labels shuffled | +1.5 [-0.5, +4.1] | -0.2 [-3.0, +2.6] |
+| no prior (E2a) | room labels shuffled | 0.0 [-1.3, +1.5] | +3.2 [+0.6, +6.2] |
+| no prior, no rooms (E2b) | room labels shuffled | 0.0 (identical episodes) | 0.0 (identical episodes) |
+| plain SAC critic (E4) | room labels shuffled | +0.5 [-0.4, +1.3] | -1.2 [-3.7, +1.1] |
+| semantic frontier | room labels shuffled | +2.1 [+0.7, +3.7] | +3.2 [+0.6, +6.1] |
+
+With SPL and Holm-corrected p-values in [`results/analysis/tables/semantics_check.md`](results/analysis/tables/semantics_check.md);
+figure [`semantics_check.png`](results/analysis/figures/semantics_check.png).
+
+- The check works: the semantic frontier baseline, which follows the prior, gets slower with shuffled
+  labels (SPL -0.045, p = 0.043 after correction), and E2b, which never sees room labels, gives
+  exactly the same episodes (a useful sanity check of the decentralized pipeline).
+- The full model ignores the prior: zeroing it changes nothing with 2, 4 or 8 robots.
+- It uses the room labels a little: zeroing them costs 1.7 steps with 4 robots, and with 2 robots
+  wrong labels cost 4.8 steps and 0.054 SPL. With shuffled labels and 2 robots the full model becomes
+  clearly worse than E2b (8.0 more steps, p = 0.007), which is not misled because it has no labels.
+  None of the effects of the full model is significant after correcting for the 18 comparisons.
+- The reliance differs between trainings: the Colab run of the full model and E4 are not clearly
+  hurt by wrong labels. The second training seeds will tell how much of this is run-to-run variance.
+
+### Tighter step limit
+
+With a 128-decision limit almost every episode succeeds, so only the number of steps separates the
+planners. The policy has no notion of time, so stopping an episode after L decisions changes nothing
+before L: an episode succeeds within L if and only if it succeeded in at most L steps (checked against
+a real evaluation with `--max-steps 32`, 100 of 100 episodes identical). `analyze.py` reports the
+success rate for several limits, and `python scripts/analyze.py --budget 32` redoes every table and
+figure with a 32-decision limit in [`results/analysis_budget32/`](results/analysis_budget32/summary.md).
+
+| success within L decisions, 4 robots | 16 | 24 | 32 | 48 | 128 |
+|---|---|---|---|---|---|
+| full model (RTX 5070) | 69% | 83% | 93% | 98% | 100% |
+| plain SAC critic (E4) | 70% | 82% | 91% | 98% | 100% |
+| no prior, no rooms (E2b) | 64% | 82% | 89% | 100% | 100% |
+| semantic frontier | 59% | 78% | 87% | 90% | 100% |
+| nearest frontier | 53% | 70% | 79% | 92% | 100% |
+
+With a 32-decision limit (full model against the semantic frontier, success and paired steps):
+
+| setting | full model | semantic frontier | Δ steps [95% CI], p |
+|---|---|---|---|
+| ideal, 4 robots | 93% | 87% | -1.8 [-2.9, -0.6], 0.066 |
+| 2 robots | 80% | 77% | -0.5 [-1.9, +1.0], 1.000 |
+| 8 robots | 97% | 86% | -3.1 [-4.1, -2.2], 0.002 |
+| noisy semantics, no fusion | 73% | 55% | -3.8 [-5.2, -2.5], 0.002 |
+| shuffled room labels, 4 robots | 89% | 84% | -2.2 [-3.4, -0.9], 0.021 |
+
+Part of the gain measured with 128 decisions came from a few episodes in which the baseline searches
+for a very long time: with a 32 limit the advantage in the training setting shrinks (-1.8 steps, not
+significant after correcting for 50 comparisons), while it stays clear with 8 robots and with noisy
+perception, where the success rate now shows it too (+11 and +18 points).
 
 ### Heuristic baselines
 
@@ -391,7 +463,9 @@ Phase 1 (ground truth, synchronized):
 - [x] ablations: E2a `--no-prior`, E2b `--no-prior --no-room`, E4 `--train-algo 0` (about 4,000 episodes each, like E1)
 - [x] generalization to other team sizes (train with 4, test with 2 and 8)
 - [ ] a second training seed for every configuration (`--seed 1`), to separate real effects from run-to-run variance
-- [ ] test-time feature ablation: the full model evaluated with prior and room columns zeroed, without retraining
+- [x] test-time feature ablation: the full model evaluated with prior and room columns zeroed, without retraining
+- [x] shuffled room labels at test time, for every model and the semantic baseline
+- [x] success rate for tighter step limits (exact, from the same evaluations)
 - [ ] a harder setting where semantics should matter with perfect perception (2 robots in training, narrower FoV)
 - [ ] generalization to other FoV / sensor range
 

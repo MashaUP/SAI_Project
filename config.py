@@ -95,6 +95,10 @@ ROOM_NOISE_PROB = 0.0  # probability a sensed free cell gets a wrong room label
 OBJ_FN_PROB = 0.0      # probability a sensed object cell is missed (labeled 0)
 OBJ_FP_PROB = 0.0      # probability an empty free cell gets a spurious object label
 SEMANTIC_FUSION = True # fuse noisy packets via per-class majority counts (False = overwrite)
+# Test-time check that the policy uses semantics: every non-corridor room type is replaced by another
+# one (a random derangement per episode), so objects are no longer where the prior expects them.
+# Buildings, objects, targets and start poses are unchanged, so episodes stay paired with normal ones.
+ROOM_LABEL_SHUFFLE = False
 
 # --------------------------------------------------------------------------------------
 # Reward (NEW). The MARVEL exploration terms are kept but down-weighted.

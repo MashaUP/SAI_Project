@@ -258,3 +258,42 @@ def test_env_semantic_noise_preserves_seed_layout():
     p_noisy = noisy.sense(noisy.start_locations[0], noisy.start_headings[0])
     assert np.array_equal(p_clean.ys, p_noisy.ys) and np.array_equal(p_clean.xs, p_noisy.xs)
     assert not (np.array_equal(p_clean.room, p_noisy.room) and np.array_equal(p_clean.obj, p_noisy.obj))
+
+
+def test_room_label_shuffle_changes_only_the_room_labels():
+    plain = SemanticEnv(TEST_MAP, n_agents=2, fov=120, sensor_range=10, seed=4)
+    shuffled = SemanticEnv(TEST_MAP, n_agents=2, fov=120, sensor_range=10, seed=4, room_shuffle=True)
+    # same episode: building, objects, target and start poses
+    assert np.array_equal(plain.ground_truth, shuffled.ground_truth)
+    assert plain.targets == shuffled.targets
+    assert np.allclose(plain.start_locations, shuffled.start_locations)
+    a, b = plain.initial_packet, shuffled.initial_packet
+    assert np.array_equal(a.obj, b.obj) and np.array_equal(a.occ, b.occ)
+    # every non-corridor room type becomes another one, consistently; corridors and walls stay
+    assert np.array_equal(b.room, np.where(a.room >= 0, shuffled.room_map[np.maximum(a.room, 0)], a.room))
+    assert shuffled.room_map[0] == 0 and np.all(shuffled.room_map[1:] != np.arange(1, len(shuffled.room_map)))
+    assert sorted(shuffled.room_map) == list(range(len(shuffled.room_map)))
+
+
+def test_room_label_shuffle_does_not_change_a_planner_without_semantics():
+    # the nearest-frontier baseline never reads room labels, so its episode must be identical
+    runs = []
+    for shuffle in (False, True):
+        ep = Episode(TEST_MAP, make_planner('nearest', rng=np.random.default_rng(0)), n_agents=2, seed=3, max_steps=6,
+                     room_shuffle=shuffle)
+        metrics, _ = ep.run()
+        runs.append((metrics['steps'], metrics['success'], metrics['total_dist'], ep.true_locations()))
+    assert runs[0][:3] == runs[1][:3]
+    assert all(np.allclose(p, q) for p, q in zip(runs[0][3], runs[1][3]))
+
+
+def test_feature_flag_check_allows_only_the_requested_test_time_zeroing(monkeypatch):
+    import semantic_marl.agent as agent
+    ckpt = {'feature_flags': {'use_prior': True, 'use_room': True}}
+    agent.check_feature_flags(ckpt, 'full.pth')
+    monkeypatch.setattr(agent, 'USE_PRIOR_FEATURES', False)
+    with pytest.raises(ValueError):
+        agent.check_feature_flags(ckpt, 'full.pth')  # silently different inputs: refused
+    agent.check_feature_flags(ckpt, 'full.pth', zeroed=('prior',))
+    with pytest.raises(ValueError):
+        agent.check_feature_flags(ckpt, 'full.pth', zeroed=('prior', 'room'))  # rooms are still on

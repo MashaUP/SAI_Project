@@ -15,7 +15,7 @@ import analyze  # noqa: E402
 COLUMNS = ['planner', 'n_agents', 'fov', 'sensor_range', 'comm_drop', 'comm_delay', 'comm_range', 'room_noise', 'obj_fn',
            'obj_fp', 'semantic_fusion', 'map', 'success', 'spl', 'steps', 'makespan_dist', 'total_dist', 'reach_dist',
            'optimal_dist', 'first_seen_step', 'explored_rate', 'belief_divergence', 'cells_sent', 'messages_sent',
-           'targets']
+           'targets', 'room_shuffle']
 
 
 def episode(planner, map_id, steps, n_agents=4, drop=0.0, delay=0, success=1.0):
@@ -23,7 +23,8 @@ def episode(planner, map_id, steps, n_agents=4, drop=0.0, delay=0, success=1.0):
             'comm_delay': delay, 'comm_range': '', 'room_noise': 0.0, 'obj_fn': 0.0, 'obj_fp': 0.0,
             'semantic_fusion': True, 'map': map_id, 'success': success, 'spl': 10 / max(steps, 10), 'steps': steps,
             'makespan_dist': 1, 'total_dist': 4 * steps, 'reach_dist': 1, 'optimal_dist': 1, 'first_seen_step': 1,
-            'explored_rate': 0.3, 'belief_divergence': 0, 'cells_sent': 0, 'messages_sent': 0, 'targets': '[5]'}
+            'explored_rate': 0.3, 'belief_divergence': 0, 'cells_sent': 0, 'messages_sent': 0, 'targets': '[5]',
+            'room_shuffle': False}
 
 
 def write(path, rows):
@@ -70,7 +71,37 @@ def test_results_pair_policy_with_baseline_of_the_same_file(tmp_path):
 
     class Args:
         results, runs, out, reference, no_training = str(tmp_path), str(tmp_path), str(tmp_path / 'out'), 'demo', True
+        budget = None
     a = analyze.Analysis(Args())
     a.compute_comparisons()
     c = a.cmp['policy_vs_semantic'][('demo', 'ideal')]
     assert np.isclose(c['steps']['mean'], -2.0) and c['steps']['less'] == 1.0
+
+
+def test_budget_turns_late_successes_into_failures(tmp_path):
+    write(tmp_path / 'demo_ideal.csv', [episode('policy', m, 10 * m + 5) for m in range(1, 5)])  # 15, 25, 35, 45 steps
+    res = analyze.Results(str(tmp_path), budget=30)
+    eps = res.get('demo', 'ideal')
+    assert [eps[m]['success'] for m in range(1, 5)] == [1.0, 1.0, 0.0, 0.0]
+    assert [eps[m]['steps'] for m in range(1, 5)] == [15, 25, 30, 30]
+    assert eps[3]['spl'] == 0.0 and eps[1]['spl'] > 0
+
+
+def test_semantics_checks_pair_the_same_planner_and_the_zeroed_variant(tmp_path):
+    rows = lambda planner, offset, shuffle=False: [dict(episode(planner, m, 10 + m + offset), room_shuffle=shuffle)
+                                                   for m in range(10)]
+    write(tmp_path / 'demo_ideal.csv', rows('policy', 0) + rows('semantic', 5))
+    write(tmp_path / 'demo_shuffled.csv', rows('policy', 1, True) + rows('semantic', 9, True))
+    write(tmp_path / 'demo_zsem_ideal.csv', rows('policy', 3))
+
+    class Args:
+        results, runs, out, reference, no_training = str(tmp_path), str(tmp_path), str(tmp_path / 'out'), 'demo', True
+        budget = None
+    a = analyze.Analysis(Args())
+    assert a.policies == ['demo'] and a.variants == ['demo_zsem']
+    a.compute_comparisons()
+    sem = a.cmp['semantics']
+    assert np.isclose(sem[('shuffled', 'demo', 'ideal')]['steps']['mean'], 1.0)
+    assert np.isclose(sem[('shuffled', 'semantic', 'ideal')]['steps']['mean'], 4.0)
+    assert np.isclose(sem[('zeroed', 'demo_zsem', 'ideal')]['steps']['mean'], 3.0)
+    assert ('demo_zsem', 'ideal') not in a.cmp['policy_vs_semantic']

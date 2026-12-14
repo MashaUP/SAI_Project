@@ -5,6 +5,9 @@ in the matching `_summary.md`. Every planner runs the same episodes (building, t
 so differences can be measured per episode (paired). 120 deg FoV, 10 m sensor range, 4 robots and
 ideal channel unless stated.
 
+Files written on 14 December have four more columns: `room_shuffle`, `max_steps`, and `use_prior` /
+`use_room` (the feature switches the policy saw; empty for the baselines).
+
 **Reference platform.** The `e1` and baseline files were generated on x86-64 Linux (Intel Xeon with
 AVX-512, Python 3.13, numpy 2.5, torch 2.15), which gives exactly the same episodes as Colab. The
 `e1_pc`, `e2a`, `e2b` and `e4` files come from the Windows RTX 5070 PC, which passes
@@ -18,6 +21,9 @@ the same platform; `python scripts/check_platform.py` tells whether a machine ma
 | `e1_<setting>.csv`, `e1_suite.md` | E1 checkpoint (`runs/e1`, Colab, 4,004 episodes) and the semantic baseline in every report setting, made by `scripts/eval_suite.py` |
 | `e1_pc_<setting>.csv`, `e1_pc_suite.md` | E1 retrained on the RTX 5070 (`runs/e1_pc`, batch 128), reference for the ablations |
 | `e2a_*`, `e2b_*`, `e4_*` | ablations `--no-prior`, `--no-prior --no-room`, `--train-algo 0` (RTX 5070, batch 128), all 8 settings |
+| `<run>_shuffled.csv`, `<run>_n2_shuffled.csv` | semantics check: room labels shuffled at test time (`--shuffle-rooms`), same episodes as `ideal` / `n2`; semantic baseline in the `e1_pc` files |
+| `e1_pc_zprior_*`, `e1_pc_zsem_*` | semantics check: the full model with the prior, or the prior and the room one-hot, zeroed at test time (`--zero-features`), 2 / 4 / 8 robots |
+| `analysis_budget32/` | `python scripts/analyze.py --budget 32`: every table and figure with a 32-decision limit (exact, from the same files) |
 | `baselines.csv` | nearest frontier and semantic frontier, 2 and 4 robots, ideal channel |
 | `comm_drop05_delay2.csv` | semantic frontier, 50% message drops and 2-step delay (semantic rows of `e1_drop05_delay2.csv`) |
 | `comm_range20.csv` | semantic frontier, 20 m communication range (semantic rows of `e1_range20.csv`) |
@@ -35,6 +41,9 @@ Reproduce:
 python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1 --overwrite
 python scripts/eval_suite.py --checkpoint runs/e2a/model/checkpoint.pth --tag e2a --overwrite   # same for e1_pc, e2b, e4
 python scripts/analyze.py
+python scripts/analyze.py --budget 32
+python scripts/eval_suite.py --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc_zsem --zero-features prior room --planners policy --only ideal n2 n8
+python scripts/eval_suite.py --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc_zprior --zero-features prior --planners policy --only ideal n2 n8
 python evaluate.py --planners nearest semantic --n-agents 2 4 --n-maps 100 --out results/baselines.csv
 ```
 

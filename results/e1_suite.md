@@ -12,3 +12,5 @@ Mean over the test maps (success / SPL / steps). Paired: policy - semantic per e
 | E6a, noisy semantics + fusion | 1.00 / 0.555 / 15.3 | 1.00 / 0.517 / 20.5 | -5.2 ± 1.1 | 66% |
 | E6b, noisy semantics, no fusion | 0.98 / 0.389 / 27.2 | 0.85 / 0.291 / 45.5 | -18.3 ± 3.2 | 71% |
 | E5 + E6, drops + delay + noise + fusion | 1.00 / 0.479 / 20.9 | 1.00 / 0.497 / 21.4 | -0.4 ± 1.5 | 49% |
+| Shuffled room labels, 4 robots | 0.99 / 0.553 / 16.4 | - | - | - |
+| Shuffled room labels, 2 robots | 1.00 / 0.539 / 20.8 | - | - | - |

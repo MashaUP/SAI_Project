@@ -1,0 +1,21 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Frontier baselines, ideal channel}
+  \label{tab:baselines}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Planner & Robots & Success & SPL & Steps & \makecell[r]{$\Delta$ steps without\\{}claims [95\% CI]} & p \\
+    \midrule
+    Semantic frontier & 2 & 77\% & 0.447 $\pm$ 0.058 & 18.0 $\pm$ 2.0 & - &  \\
+    Nearest frontier & 2 & 65\% & 0.360 $\pm$ 0.060 & 20.7 $\pm$ 2.1 & - &  \\
+    Semantic frontier & 4 & 87\% & 0.509 $\pm$ 0.049 & 15.6 $\pm$ 1.9 & \makecell[r]{$+$1.1\\\scriptsize [$+$0.2, $+$2.1]} & 0.032 \\
+    Nearest frontier & 4 & 79\% & 0.457 $\pm$ 0.053 & 17.1 $\pm$ 2.1 & \makecell[r]{$+$2.3\\\scriptsize [$+$1.5, $+$3.2]} & $<$0.001 \\
+    Semantic frontier & 8 & 86\% & 0.520 $\pm$ 0.052 & 14.9 $\pm$ 2.0 & - &  \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize Frontier claims stop two robots from heading to the same frontier. $\Delta$ = run without claims - run with claims on the same episode (positive: claims help), permutation test, Holm-corrected.}
+\end{table}
