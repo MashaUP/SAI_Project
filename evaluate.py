@@ -8,6 +8,10 @@ Examples:
     python evaluate.py --planners nearest semantic --n-maps 100
     python evaluate.py --planners policy semantic --checkpoint runs/sem_marl/model/checkpoint.pth
     python evaluate.py --planners semantic --n-agents 2 4 8 --comm-drop 0.3 --gifs 3
+
+Does the policy use semantics? Two test-time checks on a model trained with the semantic features:
+    python evaluate.py --planners policy semantic --checkpoint ... --shuffle-rooms     # wrong room labels
+    python evaluate.py --planners policy --checkpoint ... --zero-features prior room   # no semantic features
 """
 import argparse
 import csv
@@ -24,7 +28,8 @@ import config as C
 COLUMNS = ['planner', 'n_agents', 'fov', 'sensor_range', 'comm_drop', 'comm_delay', 'comm_range',
            'room_noise', 'obj_fn', 'obj_fp', 'semantic_fusion', 'map', 'success', 'spl',
            'steps', 'makespan_dist', 'total_dist', 'reach_dist', 'optimal_dist', 'first_seen_step', 'explored_rate',
-           'belief_divergence', 'cells_sent', 'messages_sent', 'targets']
+           'belief_divergence', 'cells_sent', 'messages_sent', 'targets', 'room_shuffle', 'max_steps',
+           'use_prior', 'use_room']
 
 
 def parse_args():
@@ -44,6 +49,10 @@ def parse_args():
     p.add_argument('--obj-fn', type=float, default=C.OBJ_FN_PROB)
     p.add_argument('--obj-fp', type=float, default=C.OBJ_FP_PROB)
     p.add_argument('--no-fusion', action='store_true', help='overwrite noisy packets instead of majority-count fusion')
+    p.add_argument('--shuffle-rooms', action='store_true', default=C.ROOM_LABEL_SHUFFLE,
+                   help='replace every room type with another one (same episodes, wrong semantics)')
+    p.add_argument('--zero-features', nargs='+', default=[], choices=['prior', 'room'],
+                   help='test-time ablation: zero these feature columns for a policy trained with them')
     p.add_argument('--success-mode', default=C.SUCCESS_MODE, choices=['reach', 'see'])
     p.add_argument('--max-steps', type=int, default=C.MAX_EPISODE_STEP)
     p.add_argument('--stochastic', action='store_true', help='sample policy actions instead of argmax')
@@ -57,7 +66,7 @@ def parse_args():
 _NET_CACHE = {}
 
 
-def _load_policy(path):
+def _load_policy(path, zeroed=()):
     if path not in _NET_CACHE:
         import torch
         from semantic_marl.agent import NODE_INPUT_DIM, check_feature_flags
@@ -65,7 +74,7 @@ def _load_policy(path):
         torch.set_num_threads(1)
         net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN)
         ckpt = torch.load(path, map_location='cpu')
-        check_feature_flags(ckpt, path)
+        check_feature_flags(ckpt, path, zeroed)
         net.load_state_dict(ckpt['policy_model'])
         net.eval()
         _NET_CACHE[path] = net
@@ -89,23 +98,39 @@ def apply_checkpoint_flags(path):
     return flags
 
 
+def zero_features(features):
+    """Test-time ablation: switch feature columns off for a model trained with them. Same mechanism as
+    apply_checkpoint_flags (environment variables reach spawned workers), so it must run after it and
+    before any semantic_marl import."""
+    assert 'semantic_marl.agent' not in sys.modules, 'zero the features before importing semantic_marl'
+    if 'prior' in features:
+        os.environ['SEMMARL_USE_PRIOR'] = '0'
+        C.USE_PRIOR_FEATURES = False
+    if 'room' in features:
+        os.environ['SEMMARL_USE_ROOM'] = '0'
+        C.USE_ROOM_FEATURES = False
+
+
 def run_one(job):
     from semantic_marl.planners import make_planner
     from semantic_marl.rollout import Episode
     planner_name, map_path, seed, n_agents, a, record = job
-    net = _load_policy(a['checkpoint']) if planner_name == 'policy' else None
+    net = _load_policy(a['checkpoint'], tuple(a['zero_features'])) if planner_name == 'policy' else None
     planner = make_planner(planner_name, policy_net=net, greedy=not a['stochastic'], rng=np.random.default_rng(seed))
     semantic_fusion = C.SEMANTIC_FUSION and not a['no_fusion']
     ep = Episode(map_path, planner, n_agents=n_agents, fov=a['fov'], sensor_range=a['sensor_range'], n_targets=a['targets'],
                  comm_range=a['comm_range'], comm_drop=a['comm_drop'], comm_delay=a['comm_delay'],
                  room_noise=a['room_noise'], obj_fn=a['obj_fn'], obj_fp=a['obj_fp'], semantic_fusion=semantic_fusion,
                  success_mode=a['success_mode'], max_steps=a['max_steps'], seed=seed, record=record,
-                 gif_dir=a['gif_dir'], episode_id=seed)
+                 gif_dir=a['gif_dir'], episode_id=seed, room_shuffle=a['shuffle_rooms'])
     metrics, _ = ep.run()
+    is_policy = planner_name == 'policy'  # the baselines do not read the feature switches
     metrics.update({'planner': planner_name, 'n_agents': n_agents, 'fov': a['fov'], 'sensor_range': a['sensor_range'],
                     'comm_drop': a['comm_drop'], 'comm_delay': a['comm_delay'], 'comm_range': a['comm_range'],
                     'room_noise': a['room_noise'], 'obj_fn': a['obj_fn'], 'obj_fp': a['obj_fp'],
-                    'semantic_fusion': semantic_fusion})
+                    'semantic_fusion': semantic_fusion, 'room_shuffle': bool(a['shuffle_rooms']),
+                    'max_steps': a['max_steps'], 'use_prior': C.USE_PRIOR_FEATURES if is_policy else '',
+                    'use_room': C.USE_ROOM_FEATURES if is_policy else ''})
     return metrics
 
 
@@ -137,6 +162,14 @@ def main():
     if 'policy' in args.planners:
         flags = apply_checkpoint_flags(args.checkpoint)
         print(f'{args.checkpoint}: feature flags {flags}')
+        if args.zero_features:
+            zero_features(args.zero_features)
+            print(f'test-time ablation: {args.zero_features} zeroed, policy sees use_prior={C.USE_PRIOR_FEATURES}, '
+                  f'use_room={C.USE_ROOM_FEATURES}')
+    elif args.zero_features:
+        raise SystemExit('--zero-features only applies to the policy')
+    if args.shuffle_rooms:
+        print('room labels shuffled: every non-corridor room type is replaced by another one')
     maps = sorted((os.path.join(args.map_dir, f) for f in os.listdir(args.map_dir) if f.endswith('.png')),
                   key=lambda f: int(os.path.splitext(os.path.basename(f))[0]) if os.path.basename(f)[:-4].isdigit() else f)
     maps = maps[:args.n_maps]
@@ -172,7 +205,7 @@ def main():
     table = summarize(rows)
     print(table)
     print(f'\n{len(rows)} episodes ({failed} failed) in {time.time() - t:.0f}s, per-episode results in {args.out}')
-    with open(os.path.splitext(args.out)[0] + '_summary.md', 'w') as f:
+    with open(os.path.splitext(args.out)[0] + '_summary.md', 'w', encoding='utf-8') as f:  # Windows default is cp1252
         f.write(table + '\n')
 
 

@@ -18,8 +18,8 @@ The environment is only used for sensing (ground-truth packets), success checks 
 import numpy as np
 
 from config import (CELL_SIZE, COMM_DELAY, FRONTIER_CELL_SIZE, COMM_DROP_PROB, COMM_RANGE, FOV, FREE, GIF_DIR, MAX_EPISODE_STEP, N_AGENTS,
-                    NODE_RESOLUTION, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, NUM_SIM_STEPS, OBJ_FN_PROB, OBJ_FP_PROB, ROOM_NOISE_PROB,
-                    R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SEMANTIC_FUSION, SENSOR_RANGE,
+                    NODE_RESOLUTION, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, NUM_SIM_STEPS, OBJ_FN_PROB, OBJ_FP_PROB, ROOM_LABEL_SHUFFLE,
+                    ROOM_NOISE_PROB, R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SEMANTIC_FUSION, SENSOR_RANGE,
                     SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, USE_PRIOR_FEATURES, VELOCITY, W_EXPLORE, W_PROGRESS, W_SEMANTIC_IND,
                     W_SEMANTIC_TEAM, YAW_RATE)
 from semantic_marl.agent import Agent
@@ -69,9 +69,9 @@ class Episode:
                  n_targets=TARGETS_PER_EPISODE, comm_range=COMM_RANGE, comm_drop=COMM_DROP_PROB, comm_delay=COMM_DELAY,
                  room_noise=ROOM_NOISE_PROB, obj_fn=OBJ_FN_PROB, obj_fp=OBJ_FP_PROB, semantic_fusion=SEMANTIC_FUSION,
                  success_mode=SUCCESS_MODE, max_steps=MAX_EPISODE_STEP, seed=None, collect=False, record=False,
-                 gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False):
+                 gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False, room_shuffle=ROOM_LABEL_SHUFFLE):
         self.env = SemanticEnv(map_path, n_agents, fov, sensor_range, n_targets=n_targets, seed=seed,
-                               room_noise=room_noise, obj_fn=obj_fn, obj_fp=obj_fp)
+                               room_noise=room_noise, obj_fn=obj_fn, obj_fp=obj_fp, room_shuffle=room_shuffle)
         self.comm = CommChannel(n_agents, comm_range, comm_drop, comm_delay, rng=np.random.default_rng(None if seed is None else seed + 1))
         self.planner = planner
         self.n_agents = n_agents

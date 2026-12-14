@@ -1,0 +1,37 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Does the policy use the semantics? Test-time checks, paired by episode}
+  \label{tab:semantics_check}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{llrrrrrrrr}
+    \toprule
+    Planner & Change at test time & Robots & \makecell[r]{Steps\\{}before} & \makecell[r]{Steps\\{}after} & \makecell[r]{$\Delta$ steps\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ SPL\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ success\\{}(pp)} \\
+    \midrule
+    \multicolumn{10}{l}{\textit{Semantic features zeroed at test, same trained model}} \\
+    Full model (RTX 5070 run) & prior zeroed & 4 & 13.8 & 13.5 & \makecell[r]{$-$0.3\\\scriptsize [$-$1.2, $+$0.4]} & 1.000 & \makecell[r]{$-$0.006\\\scriptsize [$-$0.034, $+$0.022]} & 1.000 & $-$1 \\
+    Full model (RTX 5070 run) & prior zeroed & 2 & 17.5 & 17.3 & \makecell[r]{$-$0.2\\\scriptsize [$-$1.0, $+$0.5]} & 1.000 & \makecell[r]{$-$0.005\\\scriptsize [$-$0.031, $+$0.021]} & 1.000 & $-$1 \\
+    Full model (RTX 5070 run) & prior zeroed & 8 & 11.8 & 11.8 & \makecell[r]{0.0\\\scriptsize [$-$0.2, $+$0.1]} & 1.000 & \makecell[r]{$-$0.002\\\scriptsize [$-$0.024, $+$0.017]} & 1.000 & $-$2 \\
+    Full model (RTX 5070 run) & prior and rooms zeroed & 4 & 13.8 & 14.8 & \makecell[r]{$+$1.0\\\scriptsize [$+$0.1, $+$2.0]} & 0.580 & \makecell[r]{$-$0.054\\\scriptsize [$-$0.101, $-$0.008]} & 0.365 & $-$6 \\
+    Full model (RTX 5070 run) & prior and rooms zeroed & 2 & 17.5 & 18.4 & \makecell[r]{$+$0.9\\\scriptsize [$-$0.6, $+$2.3]} & 1.000 & \makecell[r]{$-$0.084\\\scriptsize [$-$0.138, $-$0.030]} & 0.063 & $-$5 \\
+    Full model (RTX 5070 run) & prior and rooms zeroed & 8 & 11.8 & 12.0 & \makecell[r]{$+$0.2\\\scriptsize [$-$0.4, $+$0.9]} & 1.000 & \makecell[r]{$-$0.009\\\scriptsize [$-$0.045, $+$0.029]} & 1.000 & 0 \\
+    \midrule
+    \multicolumn{10}{l}{\textit{Room labels shuffled at test, same episodes}} \\
+    Full model (Colab run) & room labels shuffled & 4 & 13.8 & 14.3 & \makecell[r]{$+$0.5\\\scriptsize [$-$0.6, $+$1.6]} & 1.000 & \makecell[r]{$-$0.039\\\scriptsize [$-$0.088, $+$0.009]} & 1.000 & $-$2 \\
+    Full model (Colab run) & room labels shuffled & 2 & 17.1 & 16.9 & \makecell[r]{$-$0.2\\\scriptsize [$-$1.3, $+$0.9]} & 1.000 & \makecell[r]{$+$0.008\\\scriptsize [$-$0.039, $+$0.052]} & 1.000 & $-$1 \\
+    Full model (RTX 5070 run) & room labels shuffled & 4 & 13.8 & 14.5 & \makecell[r]{$+$0.7\\\scriptsize [$-$0.3, $+$1.6]} & 1.000 & \makecell[r]{$-$0.031\\\scriptsize [$-$0.074, $+$0.012]} & 1.000 & $-$4 \\
+    Full model (RTX 5070 run) & room labels shuffled & 2 & 17.5 & 18.4 & \makecell[r]{$+$0.8\\\scriptsize [$-$0.7, $+$2.3]} & 1.000 & \makecell[r]{$-$0.059\\\scriptsize [$-$0.112, $-$0.006]} & 0.492 & $-$6 \\
+    No prior & room labels shuffled & 4 & 14.2 & 13.8 & \makecell[r]{$-$0.4\\\scriptsize [$-$1.3, $+$0.5]} & 1.000 & \makecell[r]{$+$0.004\\\scriptsize [$-$0.032, $+$0.038]} & 1.000 & $-$2 \\
+    No prior & room labels shuffled & 2 & 17.3 & 18.2 & \makecell[r]{$+$0.9\\\scriptsize [$-$0.3, $+$2.2]} & 1.000 & \makecell[r]{$-$0.036\\\scriptsize [$-$0.085, $+$0.011]} & 1.000 & $-$3 \\
+    No prior, no rooms & room labels shuffled & 4 & 14.4 & 14.4 & \makecell[r]{0.0\\\scriptsize [0.0, 0.0]} & 1.000 & \makecell[r]{0.000\\\scriptsize [0.000, 0.000]} & 1.000 & 0 \\
+    No prior, no rooms & room labels shuffled & 2 & 16.6 & 16.6 & \makecell[r]{0.0\\\scriptsize [0.0, 0.0]} & 1.000 & \makecell[r]{0.000\\\scriptsize [0.000, 0.000]} & 1.000 & 0 \\
+    Plain SAC critic & room labels shuffled & 4 & 13.6 & 13.8 & \makecell[r]{$+$0.3\\\scriptsize [$-$0.4, $+$0.9]} & 1.000 & \makecell[r]{$-$0.030\\\scriptsize [$-$0.058, $-$0.002]} & 0.507 & $-$4 \\
+    Plain SAC critic & room labels shuffled & 2 & 17.2 & 16.6 & \makecell[r]{$-$0.6\\\scriptsize [$-$1.8, $+$0.5]} & 1.000 & \makecell[r]{$+$0.010\\\scriptsize [$-$0.026, $+$0.048]} & 1.000 & $+$2 \\
+    Semantic frontier & room labels shuffled & 4 & 15.6 & 16.7 & \makecell[r]{$+$1.1\\\scriptsize [$+$0.4, $+$1.9]} & 0.081 & \makecell[r]{$-$0.048\\\scriptsize [$-$0.083, $-$0.016]} & 0.073 & $-$3 \\
+    Semantic frontier & room labels shuffled & 2 & 18.0 & 17.8 & \makecell[r]{$-$0.2\\\scriptsize [$-$0.8, $+$0.5]} & 1.000 & \makecell[r]{$-$0.003\\\scriptsize [$-$0.042, $+$0.034]} & 1.000 & $+$1 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize $\Delta$ = after - before on the same episode, 95\% bootstrap interval; p: sign-flip permutation test, Holm-corrected over the table. Zeroed: the prior (relevance, semantic utility) and, with rooms, the room one-hot are set to zero for a model trained with them. Shuffled: every non-corridor room type is replaced by another one, so objects are no longer in the rooms the prior expects; building, objects, target and start poses are unchanged.}
+\end{table}

@@ -37,13 +37,17 @@ def feature_flags():
     return {'use_prior': bool(USE_PRIOR_FEATURES), 'use_room': bool(USE_ROOM_FEATURES)}
 
 
-def check_feature_flags(ckpt, path):
-    """Refuse a checkpoint trained with other ablation switches: it would run without error on inputs it never saw."""
+def check_feature_flags(ckpt, path, zeroed=()):
+    """Refuse a checkpoint trained with other ablation switches: it would run without error on inputs it never saw.
+    zeroed: features ('prior', 'room') deliberately switched off at test time (test-time ablation); the
+    checkpoint is then expected to match the saved flags with those features off."""
     saved = ckpt.get('feature_flags')
     if saved is None:
         warnings.warn(f'{path} has no feature_flags, cannot check that USE_PRIOR_FEATURES / USE_ROOM_FEATURES match')
-    elif saved != feature_flags():
-        raise ValueError(f'{path} was trained with {saved} but config.py has {feature_flags()}')
+        return
+    expected = {k: bool(v) and k.replace('use_', '') not in zeroed for k, v in saved.items()}
+    if expected != feature_flags():
+        raise ValueError(f'{path} was trained with {saved} (test-time zeroed: {list(zeroed)}) but config.py has {feature_flags()}')
 
 
 def heading_window(center_bin, fov):

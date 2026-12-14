@@ -58,7 +58,9 @@ presentation.
 | E1 replicate on the RTX 5070 (`e1_pc`, batch 128), reference for the ablations | **done**, all 8 settings | `results/e1_pc_*` |
 | **Ablations E2a, E2b, E4** (about 4,000 episodes each on the RTX 5070) | **done**, all 8 settings | `results/e2a_*`, `results/e2b_*`, `results/e4_*` |
 | Report tables and figures with paired statistics | done | `scripts/analyze.py`, `results/analysis/` |
-| Second training seed per configuration | to do (see Step 1) | |
+| Semantics checks at test time: features zeroed, room labels shuffled (supervisor, 14 Dec) | **done** | `results/*_shuffled*`, `results/e1_pc_z*`, `semantics_check` table |
+| Results with a tighter step limit (supervisor, 14 Dec) | **done**, exact from the same files | `results/analysis_budget32/`, `success_budget` table |
+| Second training seed per configuration (supervisor, 14 Dec) | to do (see Step 1) | |
 | Report, presentation | to do | |
 
 Results (100 test maps, x86-64 Linux reference platform; full tables and figures in `README.md`
@@ -84,7 +86,22 @@ with 95% bootstrap interval and Holm-corrected permutation p:
 
 ## 3. Plan
 
-### Step 1: next runs (status of 11 December)
+### Supervisor feedback (14 December)
+Valerio finds the first results sensible and the work at a good point. He suggests:
+1. **A second seed for every version, or at least the main ones.** To do on the RTX 5070 (Step 1).
+2. **A tighter step limit**, because with success close to 100% for everyone only the number of
+   steps counts. Done without new runs: the policy has no notion of time, so a limit L can be applied
+   to the existing evaluations exactly (checked against a run with `--max-steps 32`). README section
+   "Tighter step limit"; full analysis with 32 decisions in `results/analysis_budget32/`. With 32 the
+   gain in the training setting shrinks (-1.8 steps, success 93% against 87%) and stays clear with 8
+   robots (+11 points of success) and with noisy perception (+18 points).
+3. **Check whether the policy actually uses the semantics**, e.g. by shuffling objects between rooms
+   and by zeroing the semantic features at test time on the full model. Done (README section "Does
+   the policy use the semantics?"). Objects are "moved" by relabelling the rooms (every room type
+   becomes another one), which keeps the episodes identical. The full model ignores the prior and
+   uses the room labels a little, mostly with 2 robots; the effect differs between trainings.
+
+### Step 1: next runs (status of 14 December)
 All five trainings (E1 on Colab, `e1_pc`, `e2a`, `e2b`, `e4` on the RTX 5070) are done and evaluated
 in all 8 settings. What is left, in order of priority:
 
@@ -93,9 +110,9 @@ in all 8 settings. What is left, in order of priority:
    `python train.py --run-name e1_pc_s1 --seed 1 --episodes 4000 --batch-size 128 --gpu-mem-fraction 0.85`,
    then the same with `--run-name e4_s1 --train-algo 0`, `e2b_s1 --no-prior --no-room`,
    `e2a_s1 --no-prior`. Evaluate each with `scripts/eval_suite.py` and the same tag.
-2. **Test-time feature ablation**: evaluate the full model with the prior and room columns zeroed,
-   without retraining (needs a small flag in `evaluate.py`). If it does not get worse, the policy
-   ignores these features even when it has them.
+2. **For each second seed**, the semantics checks too: `--only shuffled n2_shuffled` are part of the
+   suite, and for the full model `--tag e1_pc_s1_zsem --zero-features prior room --planners policy
+   --only ideal n2 n8`.
 3. **A harder setting** where semantics should matter with perfect perception: train the full model
    and the no-prior one with 2 robots (where the semantic baseline beats the nearest one by 9 steps)
    or with a narrower FoV.

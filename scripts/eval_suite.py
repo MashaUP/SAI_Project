@@ -4,6 +4,9 @@ the 100 test maps, in every setting of the E1 / E3 / E5 / E6 table.
 
     python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1 --workers 12
     python scripts/eval_suite.py --checkpoint runs/e2a/model/checkpoint.pth --tag e2a --only ideal
+    # test-time ablation of the full model (does it use the semantic features?)
+    python scripts/eval_suite.py --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc_zsem \
+        --zero-features prior room --planners policy --only ideal n2 shuffled
 
 Writes results/<tag>_<setting>.csv (+ _summary.md) through evaluate.py, then results/<tag>_suite.md:
 one table with the mean of each planner and the paired difference policy - semantic per episode.
@@ -33,6 +36,9 @@ SETTINGS = {
     'noise_fusion': ('E6a, noisy semantics + fusion', NOISE),
     'noise_nofusion': ('E6b, noisy semantics, no fusion', NOISE + ['--no-fusion']),
     'comm_noise': ('E5 + E6, drops + delay + noise + fusion', DEGRADED_CHANNEL + NOISE),
+    # semantics check: same episodes as ideal / n2, every room type replaced by another one
+    'shuffled': ('Shuffled room labels, 4 robots', ['--shuffle-rooms']),
+    'n2_shuffled': ('Shuffled room labels, 2 robots', ['--n-agents', '2', '--shuffle-rooms']),
 }
 
 
@@ -42,6 +48,8 @@ def parse_args():
     p.add_argument('--tag', required=True, help='prefix of the result files, e.g. e1, e2a, e4')
     p.add_argument('--planners', nargs='+', default=['policy', 'semantic'])
     p.add_argument('--only', nargs='+', choices=list(SETTINGS), help='run only these settings')
+    p.add_argument('--zero-features', nargs='+', default=[], choices=['prior', 'room'],
+                   help='test-time ablation of the policy, passed to evaluate.py (use a new --tag)')
     p.add_argument('--n-maps', type=int, default=100)
     p.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     p.add_argument('--overwrite', action='store_true')
@@ -64,7 +72,7 @@ def paired(rows, key, a='policy', b='semantic'):
     return d.mean(), d.std(ddof=1) / np.sqrt(len(d)), float(np.mean(d < 0)), len(d)
 
 
-def suite_table(tag, names, planners):
+def suite_table(tag, names, planners=('policy', 'semantic')):
     lines = [f'# Evaluation suite `{tag}`', '',
              'Mean over the test maps (success / SPL / steps). Paired: policy - semantic per episode, '
              'mean ± standard error, and share of episodes where the policy needs fewer steps.', '',
@@ -102,10 +110,13 @@ def main():
             continue
         cmd = [sys.executable, 'evaluate.py', '--planners', *args.planners, '--checkpoint', args.checkpoint,
                '--n-maps', str(args.n_maps), '--workers', str(args.workers), '--out', out, *SETTINGS[name][1]]
+        if args.zero_features:
+            cmd += ['--zero-features', *args.zero_features]
         print(f'[{name}] {" ".join(cmd[1:])}', flush=True)
         subprocess.run(cmd, cwd=ROOT, check=True)
-    table = suite_table(args.tag, names if args.only else list(SETTINGS), args.planners)
-    with open(os.path.join(ROOT, 'results', f'{args.tag}_suite.md'), 'w') as f:
+    # the table covers every setting of this tag on disk, not only the ones run now
+    table = suite_table(args.tag, list(SETTINGS))
+    with open(os.path.join(ROOT, 'results', f'{args.tag}_suite.md'), 'w', encoding='utf-8') as f:
         f.write(table)
     print(table)
     print(f'done in {(time.time() - t0) / 60:.1f} min')

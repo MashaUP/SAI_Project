@@ -16,12 +16,25 @@ from skimage import io
 from skimage.measure import block_reduce
 
 from config import (CELL_SIZE, FREE, FRONTIER_CELL_SIZE, NODE_RESOLUTION, NUM_NODE_NEIGHBORS, OBJ_FN_PROB, OBJ_FP_PROB,
-                    OCCUPIED, ROOM_NOISE_PROB, SUCCESS_DISTANCE, TARGETS_PER_EPISODE, UNKNOWN)
+                    OCCUPIED, ROOM_LABEL_SHUFFLE, ROOM_NOISE_PROB, SUCCESS_DISTANCE, TARGETS_PER_EPISODE, UNKNOWN)
 from semantic_marl.belief import Packet
-from semantic_marl.semantics import N_OBJECTS, N_ROOM_TYPES, TARGET_CATEGORIES, generate_semantics
+from semantic_marl.semantics import N_OBJECTS, N_ROOM_TYPES, ROOM_INDEX, TARGET_CATEGORIES, generate_semantics
 from semantic_marl.sensor import fov_raycast
 from semantic_marl.utils import (MapInfo, check_collision_batch, coords_key, get_cell_position_from_coords,
                                  get_frontier_in_map, get_updating_node_coords, lattice_in_window)
+
+
+def room_type_derangement(rng):
+    """Map every room type to another one; corridors stay corridors. Used by ROOM_LABEL_SHUFFLE."""
+    corridor = ROOM_INDEX['corridor']
+    others = np.array([t for t in range(N_ROOM_TYPES) if t != corridor])
+    while True:
+        perm = rng.permutation(others)
+        if not np.any(perm == others):
+            break
+    mapping = np.arange(N_ROOM_TYPES)
+    mapping[others] = perm
+    return mapping
 
 
 def load_marvel_map(path):
@@ -110,14 +123,18 @@ class GroundTruthGraph:
 
 class SemanticEnv:
     def __init__(self, map_path, n_agents, fov, sensor_range, n_targets=TARGETS_PER_EPISODE, seed=None,
-                 room_noise=ROOM_NOISE_PROB, obj_fn=OBJ_FN_PROB, obj_fp=OBJ_FP_PROB):
+                 room_noise=ROOM_NOISE_PROB, obj_fn=OBJ_FN_PROB, obj_fp=OBJ_FP_PROB, room_shuffle=ROOM_LABEL_SHUFFLE):
         # independent random streams: the same seed gives the same building and the same target
         # whatever the team size or the planner
         seq = np.random.SeedSequence(seed)
         sem_seed, start_seed, target_seed, noise_seed = seq.spawn(4)
+        shuffle_seed = seq.spawn(1)[0]  # spawned after the others, so they keep their values
         self.rng = np.random.default_rng(start_seed)
         self.target_rng = np.random.default_rng(target_seed)
         self.noise_rng = np.random.default_rng(noise_seed)
+        # observed room type = room_map[true room type]; identity unless the labels are shuffled
+        self.room_shuffle = bool(room_shuffle)
+        self.room_map = room_type_derangement(np.random.default_rng(shuffle_seed)) if self.room_shuffle else np.arange(N_ROOM_TYPES)
         self.room_noise = float(room_noise)
         self.obj_fn = float(obj_fn)
         self.obj_fp = float(obj_fp)
@@ -174,6 +191,9 @@ class SemanticEnv:
         room = self.semantics.room_type[ys, xs].copy()
         gt_obj = self.semantics.object_map[ys, xs]
         obj = gt_obj.copy()
+        if self.room_shuffle:
+            labelled = room >= 0
+            room[labelled] = self.room_map[room[labelled]]
         if len(ys) > 0:
             if self.room_noise > 0:
                 free = np.nonzero(room >= 0)[0]
