@@ -189,6 +189,7 @@ python train.py --run-name e1                         # E1, full model
 python train.py --run-name e2a --no-prior             # E2a, no room/target prior features
 python train.py --run-name e2b --no-prior --no-room   # E2b, also no room one-hot
 python train.py --run-name e4 --train-algo 0          # E4, plain SAC critic
+python train.py --run-name e1_pc_s1 --seed 1          # second seed: name the run <run>_s1
 tensorboard --logdir runs
 
 # evaluate a checkpoint against the baselines and save a few GIFs
@@ -219,8 +220,11 @@ Useful `train.py` flags: `--workers 0` (no Ray, everything in one process), `--s
 `--targets`, `--comm-drop`, `--comm-delay`, `--comm-range`, `--room-noise`, `--obj-fn`, `--obj-fp`,
 `--no-fusion`, `--no-prior`, `--no-room`, `--train-algo`, `--resume`, `--run-name`, `--batch-size`,
 `--gpu-mem-fraction` (cap on PyTorch's GPU memory: on an 8 GB GPU under Windows use `--batch-size 128
---gpu-mem-fraction 0.85`, otherwise the driver spills into system RAM and training gets ten times slower). A checkpoint
-stores its ablation switches and critic type; `--resume` refuses to continue it with different ones.
+--gpu-mem-fraction 0.85`, otherwise the driver spills into system RAM and training gets ten times slower), `--seed`.
+The seed changes everything random in training: network initialization, action and replay sampling, the order of
+the 4000 training maps and the buildings, targets and start poses generated on them (episode seed = episode number
++ 1,000,000 x seed). Seed 0 keeps the sequence of the runs in `results/`. A checkpoint stores its ablation
+switches, critic type and seed; `--resume` refuses to continue it with different ones.
 `evaluate.py` writes one row per episode to a CSV plus a markdown summary.
 
 Metrics: success rate, SPL (success weighted by the ratio between the shortest start-to-goal path

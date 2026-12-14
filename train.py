@@ -73,7 +73,8 @@ def parse_args():
     p.add_argument('--train-algo', type=int, default=C.TRAIN_ALGO, choices=[0, 1, 2, 3],
                    help='critic: 0 plain SAC, 1 + attentive critic, 2 + privileged GT graph, 3 both (E1). E4 uses 0')
     p.add_argument('--cpu', action='store_true', help='force the learner on CPU')
-    p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--seed', type=int, default=0,
+                   help='changes network initialization, action and replay sampling, map order and training buildings')
     p.add_argument('--smoke', action='store_true', help='tiny end-to-end run to check the pipeline')
     args = p.parse_args()
     if args.smoke:
@@ -97,6 +98,22 @@ def map_list(directory):
     return sorted(os.path.join(directory, f) for f in os.listdir(directory) if f.endswith('.png'))
 
 
+# Episode seeds of different --seed values must never meet, or two "independent" runs share buildings.
+SEED_STRIDE = 1_000_000
+
+
+def map_order(seed, n_maps):
+    """Order in which training episodes visit the maps. Seed 0 keeps the original order (the runs in results/),
+    another seed visits the same maps in its own order."""
+    return np.arange(n_maps) if seed == 0 else np.random.default_rng(seed).permutation(n_maps)
+
+
+def episode_seed(seed, episode_number):
+    """Seed of the building, targets, start poses and action sampling of one training episode.
+    Seed 0 keeps the episode number, as in the runs in results/."""
+    return episode_number + seed * SEED_STRIDE
+
+
 class Runner:
     """Collects one episode with the current policy weights."""
 
@@ -105,6 +122,7 @@ class Runner:
         self.seed = seed
         self.kwargs = kwargs
         self.maps = maps
+        self.map_order = map_order(seed, len(maps))
         self.gif_dir = gif_dir
         self.device = torch.device(device)
         self.net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN).to(self.device)
@@ -112,11 +130,12 @@ class Runner:
 
     def job(self, weights, episode_number):
         self.net.load_state_dict(weights)
+        seed = episode_seed(self.seed, episode_number)
         # workers have their own torch RNG: seed it per episode so that --seed makes the action sampling repeatable
-        torch.manual_seed(self.seed + episode_number)
+        torch.manual_seed(seed)
         record = episode_number % C.SAVE_GIF_INTERVAL == 0
-        map_path = self.maps[episode_number % len(self.maps)]
-        episode = Episode(map_path, PolicyPlanner(self.net, greedy=False), seed=episode_number, collect=True,
+        map_path = self.maps[self.map_order[episode_number % len(self.maps)]]
+        episode = Episode(map_path, PolicyPlanner(self.net, greedy=False), seed=seed, collect=True,
                           record=record, gif_dir=self.gif_dir, device=self.device, episode_id=episode_number, **self.kwargs)
         metrics, data = episode.run()
         return data, metrics, {'id': self.worker_id, 'episode': episode_number, 'feature_flags': feature_flags()}
@@ -220,7 +239,7 @@ def main():
         torch.cuda.set_per_process_memory_fraction(args.gpu_mem_fraction, gpu_index)
         print(f'GPU memory capped at {args.gpu_mem_fraction:.0%} of {torch.cuda.get_device_properties(gpu_index).total_memory / 2**30:.1f} GB')
     print(f'Learner on {device}. Node features: {NODE_INPUT_DIM}. Agents: {args.n_agents}. '
-          f'Feature flags: {feature_flags()}. TRAIN_ALGO: {args.train_algo}.')
+          f'Feature flags: {feature_flags()}. TRAIN_ALGO: {args.train_algo}. Seed: {args.seed}.')
 
     use_gt = args.train_algo in (2, 3)
     use_agents = args.train_algo in (1, 3)
@@ -244,6 +263,9 @@ def main():
         if ckpt.get('train_algo', 3) != args.train_algo:  # checkpoints older than this key were all TRAIN_ALGO 3
             raise ValueError(f"{model_dir}/checkpoint.pth was trained with TRAIN_ALGO {ckpt.get('train_algo', 3)}, "
                              f'not {args.train_algo}: use the same --train-algo or another --run-name')
+        if ckpt.get('seed', 0) != args.seed:  # checkpoints older than this key were all seed 0
+            raise ValueError(f"{model_dir}/checkpoint.pth was trained with --seed {ckpt.get('seed', 0)}, "
+                             f'not {args.seed}: use the same --seed or another --run-name')
         policy.load_state_dict(ckpt['policy_model'])
         q1.load_state_dict(ckpt['q_net1_model'])
         q2.load_state_dict(ckpt['q_net2_model'])
@@ -371,7 +393,7 @@ def main():
                         'log_alpha': log_alpha.detach().cpu(), 'policy_optimizer': policy_opt.state_dict(),
                         'q_net1_optimizer': q1_opt.state_dict(), 'q_net2_optimizer': q2_opt.state_dict(),
                         'log_alpha_optimizer': alpha_opt.state_dict(), 'episode': episode, 'node_input_dim': NODE_INPUT_DIM,
-                        'feature_flags': feature_flags(), 'train_algo': args.train_algo}
+                        'feature_flags': feature_flags(), 'train_algo': args.train_algo, 'seed': args.seed}
                 save_checkpoint(ckpt, f'{model_dir}/checkpoint.pth')
                 print(f'saved checkpoint at episode {episode} ({updates} updates)')
     except KeyboardInterrupt:

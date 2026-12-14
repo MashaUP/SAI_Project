@@ -149,6 +149,10 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   prior room` zeroes feature columns of a model trained with them (`check_feature_flags(..., zeroed)`
   accepts exactly that difference); use a new tag `<tag>_zprior` / `<tag>_zsem`, which `analyze.py`
   compares with `<tag>` on the same episodes.
+- **Second seeds**: `train.py --seed s` changes network initialization, action and replay sampling, the map order
+  (`map_order`) and the training buildings (`episode_seed` = episode number + 1,000,000 x s). Seed 0 must keep
+  the original sequence, so the runs in `results/` stay reproducible. Name the runs `<run>_s<s>`; the seed is
+  stored in the checkpoint and checked on `--resume`.
 - **Step limit**: the policy has no notion of time, so a limit L can be applied after the fact
   (success only if solved in at most L steps): `analyze.py --budget L`. Checked against a real run
   with `--max-steps 32`; keep it that way (no time feature in the observation) or re-evaluate.

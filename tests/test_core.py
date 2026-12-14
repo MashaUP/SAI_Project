@@ -25,7 +25,7 @@ from semantic_marl.rollout import Episode, alternative_node  # noqa: E402
 from semantic_marl.semantics import N_OBJECTS, OBJECT_ROOM_PRIOR, generate_semantics  # noqa: E402
 from semantic_marl.sensor import fov_raycast  # noqa: E402
 from semantic_marl.utils import coords_key  # noqa: E402
-from train import run_critic, sac_update  # noqa: E402
+from train import episode_seed, map_order, run_critic, sac_update  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_MAP = os.path.join(ROOT, 'maps', 'test', '1.png')
@@ -297,3 +297,14 @@ def test_feature_flag_check_allows_only_the_requested_test_time_zeroing(monkeypa
     agent.check_feature_flags(ckpt, 'full.pth', zeroed=('prior',))
     with pytest.raises(ValueError):
         agent.check_feature_flags(ckpt, 'full.pth', zeroed=('prior', 'room'))  # rooms are still on
+
+
+def test_training_seed_changes_the_environment_sequence():
+    # seed 0 keeps the sequence of the runs in results/
+    assert episode_seed(0, 7) == 7
+    assert list(map_order(0, 5)) == [0, 1, 2, 3, 4]
+    # another seed visits every map once per pass, in its own order, with buildings seed 0 never uses
+    order = map_order(1, 4000)
+    assert sorted(order) == list(range(4000))
+    assert (order != np.arange(4000)).mean() > 0.99
+    assert episode_seed(1, 1) > episode_seed(0, 100_000)

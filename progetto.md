@@ -109,7 +109,10 @@ in all 8 settings. What is left, in order of priority:
    real differences from run-to-run variance:
    `python train.py --run-name e1_pc_s1 --seed 1 --episodes 4000 --batch-size 128 --gpu-mem-fraction 0.85`,
    then the same with `--run-name e4_s1 --train-algo 0`, `e2b_s1 --no-prior --no-room`,
-   `e2a_s1 --no-prior`. Evaluate each with `scripts/eval_suite.py` and the same tag.
+   `e2a_s1 --no-prior`. Evaluate each with `scripts/eval_suite.py` and the same tag. Since 14 December
+   `--seed` also changes the order of the training maps and the buildings generated on them (before, a
+   second seed saw the same 4000 training episodes as seed 0); seed 0 is unchanged, so the existing runs
+   stay valid.
 2. **For each second seed**, the semantics checks too: `--only shuffled n2_shuffled` are part of the
    suite, and for the full model `--tag e1_pc_s1_zsem --zero-features prior room --planners policy
    --only ideal n2 n8`.
