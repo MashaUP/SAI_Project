@@ -32,6 +32,20 @@
     E2a & Drops, delay and noise & \makecell[r]{$+$0.5\\\scriptsize [$-$0.5, $+$1.5]} & 1.000 & 28 / 35 / 37\% & \makecell[r]{$-$0.025\\\scriptsize [$-$0.064, $+$0.014]} & 1.000 & $+$1 \\
     E2a & Shuffled room labels, 4 robots & \makecell[r]{$-$2.8\\\scriptsize [$-$3.7, $-$1.9]} & 0.002 & 63 / 21 / 16\% & \makecell[r]{$+$0.068\\\scriptsize [$+$0.026, $+$0.111]} & 0.085 & $+$6 \\
     E2a & Shuffled room labels, 2 robots & \makecell[r]{$+$0.4\\\scriptsize [$-$1.2, $+$2.1]} & 1.000 & 44 / 20 / 36\% & \makecell[r]{$-$0.003\\\scriptsize [$-$0.063, $+$0.058]} & 1.000 & $-$1 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Learned policies against the semantic frontier baseline, paired by episode (continued)}
+  \label{tab:policy_vs_semantic-2}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{llrrrrrr}
+    \toprule
+    Exp. & Setting & \makecell[r]{$\Delta$ steps\\{}[95\% CI]} & p & \makecell[r]{Fewer / equal /\\{}more steps} & \makecell[r]{$\Delta$ SPL\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ success\\{}(pp)} \\
     \midrule
     \multicolumn{8}{l}{\textit{No prior, no rooms}} \\
     E2b & Ideal, 4 robots & \makecell[r]{$-$1.2\\\scriptsize [$-$2.2, $-$0.1]} & 0.584 & 52 / 26 / 22\% & \makecell[r]{$+$0.017\\\scriptsize [$-$0.030, $+$0.063]} & 1.000 & $+$2 \\
@@ -56,6 +70,20 @@
     E4 & Drops, delay and noise & \makecell[r]{$-$0.4\\\scriptsize [$-$1.5, $+$0.8]} & 1.000 & 43 / 29 / 28\% & \makecell[r]{$+$0.011\\\scriptsize [$-$0.040, $+$0.063]} & 1.000 & $+$2 \\
     E4 & Shuffled room labels, 4 robots & \makecell[r]{$-$2.8\\\scriptsize [$-$3.9, $-$1.8]} & 0.002 & 66 / 18 / 16\% & \makecell[r]{$+$0.097\\\scriptsize [$+$0.047, $+$0.145]} & 0.008 & $+$3 \\
     E4 & Shuffled room labels, 2 robots & \makecell[r]{$-$1.3\\\scriptsize [$-$2.7, $+$0.1]} & 1.000 & 50 / 26 / 24\% & \makecell[r]{$+$0.044\\\scriptsize [$-$0.011, $+$0.097]} & 1.000 & $+$4 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Learned policies against the semantic frontier baseline, paired by episode (continued)}
+  \label{tab:policy_vs_semantic-3}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{llrrrrrr}
+    \toprule
+    Exp. & Setting & \makecell[r]{$\Delta$ steps\\{}[95\% CI]} & p & \makecell[r]{Fewer / equal /\\{}more steps} & \makecell[r]{$\Delta$ SPL\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ success\\{}(pp)} \\
     \midrule
     \multicolumn{8}{l}{\textit{Full model (Colab run)}} \\
     E1 & Ideal, 4 robots & \makecell[r]{$-$1.7\\\scriptsize [$-$2.8, $-$0.6]} & 0.081 & 63 / 22 / 15\% & \makecell[r]{$+$0.041\\\scriptsize [$-$0.005, $+$0.087]} & 1.000 & $+$2 \\

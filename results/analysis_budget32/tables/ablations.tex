@@ -38,6 +38,20 @@
     No prior & 80\% & 0.418 & 17.8 & \makecell[r]{$+$1.2\\\scriptsize [$+$0.1, $+$2.2]} & 0.777 & \makecell[r]{$-$0.030\\\scriptsize [$-$0.072, $+$0.011]} & 1.000 \\
     No prior, no rooms & 83\% & 0.448 & 16.9 & \makecell[r]{$+$0.3\\\scriptsize [$-$0.7, $+$1.2]} & 1.000 & \makecell[r]{$-$0.001\\\scriptsize [$-$0.040, $+$0.039]} & 1.000 \\
     Plain SAC critic & 84\% & 0.470 & 16.4 & \makecell[r]{$-$0.2\\\scriptsize [$-$1.2, $+$0.8]} & 1.000 & \makecell[r]{$+$0.021\\\scriptsize [$-$0.017, $+$0.061]} & 1.000 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Ablations against the full model (RTX 5070 run), paired by episode (continued)}
+  \label{tab:ablations-2}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lrrrrrrr}
+    \toprule
+    Method & Success & SPL & Steps & \makecell[r]{$\Delta$ steps vs full\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ SPL vs full\\{}[95\% CI]} & p \\
     \midrule
     \multicolumn{8}{l}{\textit{Noisy semantics, fusion}} \\
     Full model (RTX 5070 run) & 89\% & 0.483 & 15.0 & reference &  &  &  \\

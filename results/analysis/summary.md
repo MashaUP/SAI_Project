@@ -75,6 +75,43 @@ Mean difference per episode [95% bootstrap CI], Holm-corrected permutation p.
 - Full model (Colab run) vs semantic frontier, Shuffled room labels, 2 robots: steps -4.9 [-8.6, -1.4] (p 0.194, fewer steps in 62% of episodes), SPL +0.034 [-0.012, +0.081] (p 1.000)
 - Full model (RTX 5070 run) vs semantic frontier, Shuffled room labels, 2 robots: steps +1.6 [-3.9, +7.1] (p 1.000, fewer steps in 48% of episodes), SPL -0.041 [-0.092, +0.012] (p 1.000)
 
+## Second training seed
+
+Mean paired difference in steps for each seed, then the pooled difference (per-episode difference averaged over the seeds) [95% bootstrap CI over the test episodes], Holm-corrected permutation p. Ideal channel, 2, 4 and 8 robots.
+
+- No prior vs full model (RTX 5070 run), Ideal, 4 robots: steps seed 0 +0.7, seed 1 -1.7; pooled -0.5 [-1.6, +0.7] (p 1.000), SPL pooled +0.020 [-0.003, +0.042] (p 1.000)
+- No prior, no rooms vs full model (RTX 5070 run), Ideal, 4 robots: steps seed 0 +0.5, seed 1 -1.9; pooled -0.7 [-1.8, +0.3] (p 1.000), SPL pooled +0.024 [-0.003, +0.052] (p 1.000)
+- Plain SAC critic vs full model (RTX 5070 run), Ideal, 4 robots: steps seed 0 -0.2, seed 1 -1.0; pooled -0.6 [-1.8, +0.6] (p 1.000), SPL pooled +0.062 [+0.034, +0.093] (p 0.001)
+- Full model (RTX 5070 run) vs semantic frontier, Ideal, 4 robots: steps seed 0 -3.4, seed 1 -2.7; pooled -3.1 [-4.6, -1.6] (p 0.002), SPL pooled +0.004 [-0.032, +0.039] (p 1.000)
+- No prior vs semantic frontier, Ideal, 4 robots: steps seed 0 -2.8, seed 1 -4.4; pooled -3.6 [-5.2, -2.2] (p 0.002), SPL pooled +0.024 [-0.010, +0.057] (p 1.000)
+- No prior, no rooms vs semantic frontier, Ideal, 4 robots: steps seed 0 -2.9, seed 1 -4.6; pooled -3.8 [-5.4, -2.3] (p 0.002), SPL pooled +0.028 [-0.005, +0.060] (p 1.000)
+- Plain SAC critic vs semantic frontier, Ideal, 4 robots: steps seed 0 -3.6, seed 1 -3.8; pooled -3.7 [-5.2, -2.2] (p 0.002), SPL pooled +0.066 [+0.034, +0.099] (p 0.008)
+- No prior vs full model (RTX 5070 run), 2 robots: steps seed 0 -2.6, seed 1 +1.0; pooled -0.8 [-3.0, +1.1] (p 1.000), SPL pooled +0.018 [-0.011, +0.046] (p 1.000)
+- No prior, no rooms vs full model (RTX 5070 run), 2 robots: steps seed 0 -3.1, seed 1 +0.1; pooled -1.6 [-4.3, +1.1] (p 1.000), SPL pooled +0.038 [-0.001, +0.075] (p 0.755)
+- Plain SAC critic vs full model (RTX 5070 run), 2 robots: steps seed 0 -1.6, seed 1 0.0; pooled -0.8 [-3.5, +1.9] (p 1.000), SPL pooled +0.027 [-0.008, +0.061] (p 1.000)
+- Full model (RTX 5070 run) vs semantic frontier, 2 robots: steps seed 0 0.0, seed 1 -1.7; pooled -0.9 [-3.3, +1.7] (p 1.000), SPL pooled -0.005 [-0.042, +0.033] (p 1.000)
+- No prior vs semantic frontier, 2 robots: steps seed 0 -2.7, seed 1 -0.7; pooled -1.7 [-3.9, +0.5] (p 1.000), SPL pooled +0.013 [-0.024, +0.050] (p 1.000)
+- No prior, no rooms vs semantic frontier, 2 robots: steps seed 0 -3.2, seed 1 -1.6; pooled -2.4 [-4.3, -0.5] (p 0.251), SPL pooled +0.033 [+0.004, +0.062] (p 0.695)
+- Plain SAC critic vs semantic frontier, 2 robots: steps seed 0 -1.6, seed 1 -1.7; pooled -1.7 [-4.3, +1.1] (p 1.000), SPL pooled +0.022 [-0.017, +0.061] (p 1.000)
+- No prior vs full model (RTX 5070 run), 8 robots: steps seed 0 -0.1, seed 1 -0.5; pooled -0.3 [-0.8, +0.1] (p 1.000), SPL pooled +0.020 [+0.004, +0.037] (p 0.299)
+- No prior, no rooms vs full model (RTX 5070 run), 8 robots: steps seed 0 -0.2, seed 1 -0.4; pooled -0.3 [-0.8, +0.2] (p 1.000), SPL pooled +0.024 [+0.004, +0.046] (p 0.347)
+- Plain SAC critic vs full model (RTX 5070 run), 8 robots: steps seed 0 -0.5, seed 1 -0.7; pooled -0.6 [-1.1, -0.1] (p 0.313), SPL pooled +0.053 [+0.033, +0.074] (p 0.001)
+- Full model (RTX 5070 run) vs semantic frontier, 8 robots: steps seed 0 -4.7, seed 1 -4.7; pooled -4.7 [-6.3, -3.3] (p 0.002), SPL pooled +0.041 [+0.007, +0.074] (p 0.481)
+- No prior vs semantic frontier, 8 robots: steps seed 0 -4.8, seed 1 -5.2; pooled -5.0 [-6.6, -3.7] (p 0.002), SPL pooled +0.062 [+0.030, +0.092] (p 0.009)
+- No prior, no rooms vs semantic frontier, 8 robots: steps seed 0 -4.9, seed 1 -5.2; pooled -5.0 [-6.6, -3.6] (p 0.002), SPL pooled +0.066 [+0.037, +0.095] (p 0.003)
+- Plain SAC critic vs semantic frontier, 8 robots: steps seed 0 -5.2, seed 1 -5.4; pooled -5.3 [-6.9, -3.9] (p 0.002), SPL pooled +0.095 [+0.060, +0.127] (p 0.002)
+- Full model (RTX 5070 run), shuffled room labels vs true labels, Ideal, 4 robots: steps seed 0 +1.5, seed 1 +1.4; pooled +1.5 [+0.1, +3.0] (p 0.377), SPL pooled -0.013 [-0.039, +0.014] (p 1.000)
+- Full model (RTX 5070 run), shuffled room labels vs true labels, 2 robots: steps seed 0 +4.8, seed 1 +2.9; pooled +3.9 [+0.9, +7.1] (p 0.172), SPL pooled -0.041 [-0.074, -0.009] (p 0.147)
+- No prior, shuffled room labels vs true labels, Ideal, 4 robots: steps seed 0 0.0, seed 1 +0.6; pooled +0.3 [-0.5, +1.2] (p 1.000), SPL pooled -0.004 [-0.023, +0.014] (p 1.000)
+- No prior, shuffled room labels vs true labels, 2 robots: steps seed 0 +3.2, seed 1 -2.0; pooled +0.6 [-1.2, +2.4] (p 1.000), SPL pooled -0.010 [-0.036, +0.017] (p 1.000)
+- No prior, no rooms, shuffled room labels vs true labels, Ideal, 4 robots: steps seed 0 0.0, seed 1 0.0; pooled 0.0 [0.0, 0.0] (p 1.000), SPL pooled 0.000 [0.000, 0.000] (p 1.000)
+- No prior, no rooms, shuffled room labels vs true labels, 2 robots: steps seed 0 0.0, seed 1 0.0; pooled 0.0 [0.0, 0.0] (p 1.000), SPL pooled 0.000 [0.000, 0.000] (p 1.000)
+- Plain SAC critic, shuffled room labels vs true labels, Ideal, 4 robots: steps seed 0 +0.5, seed 1 +0.2; pooled +0.3 [-0.3, +0.9] (p 1.000), SPL pooled -0.012 [-0.028, +0.004] (p 1.000)
+- Plain SAC critic, shuffled room labels vs true labels, 2 robots: steps seed 0 -1.2, seed 1 +0.6; pooled -0.3 [-1.9, +1.3] (p 1.000), SPL pooled -0.001 [-0.025, +0.023] (p 1.000)
+- Full model (RTX 5070 run), prior and rooms zeroed at test vs trained features, Ideal, 4 robots: steps seed 0 +1.7, seed 1 +1.5; pooled +1.6 [+0.3, +3.0] (p 0.181), SPL pooled -0.041 [-0.072, -0.010] (p 0.120)
+- Full model (RTX 5070 run), prior and rooms zeroed at test vs trained features, 2 robots: steps seed 0 -0.2, seed 1 +4.3; pooled +2.1 [-0.6, +4.6] (p 1.000), SPL pooled -0.064 [-0.098, -0.028] (p 0.006)
+- Full model (RTX 5070 run), prior and rooms zeroed at test vs trained features, 8 robots: steps seed 0 +0.2, seed 1 +0.7; pooled +0.4 [-0.2, +1.0] (p 1.000), SPL pooled -0.016 [-0.038, +0.006] (p 1.000)
+
 ## Tables
 
 ### Test results, 4 robots, ideal channel (100 test maps)
@@ -321,15 +358,159 @@ Policies trained with 4 robots, ideal channel and noise-free semantics; every ot
 
 Frontier claims stop two robots from heading to the same frontier. Δ = run without claims - run with claims on the same episode (positive: claims help), permutation test, Holm-corrected.
 
+### Second training seed: test results of every seed
+
+| Method | Success seed 0 | Success seed 1 | Solved in ≤32 steps, seed 0 | Solved in ≤32 steps, seed 1 | SPL seed 0 | SPL seed 1 | Steps seed 0 | Steps seed 1 |
+|---|---|---|---|---|---|---|---|---|
+| **Ideal, 4 robots** | | | | | | | | |
+| Full model (RTX 5070 run) | 100% | 100% | 93% | 88% | 0.575 | 0.546 | 14.7 | 15.3 |
+| No prior | 100% | 100% | 92% | 93% | 0.559 | 0.603 | 15.3 | 13.7 |
+| No prior, no rooms | 100% | 100% | 89% | 94% | 0.573 | 0.597 | 15.2 | 13.4 |
+| Plain SAC critic | 100% | 100% | 91% | 93% | 0.624 | 0.622 | 14.5 | 14.3 |
+| **2 robots** | | | | | | | | |
+| Full model (RTX 5070 run) | 99% | 100% | 80% | 84% | 0.517 | 0.515 | 22.5 | 20.8 |
+| No prior | 100% | 100% | 80% | 78% | 0.541 | 0.526 | 19.9 | 21.8 |
+| No prior, no rooms | 100% | 100% | 83% | 77% | 0.567 | 0.540 | 19.4 | 20.9 |
+| Plain SAC critic | 100% | 99% | 80% | 79% | 0.539 | 0.547 | 20.9 | 20.8 |
+| **8 robots** | | | | | | | | |
+| Full model (RTX 5070 run) | 100% | 100% | 97% | 96% | 0.619 | 0.613 | 11.9 | 11.9 |
+| No prior | 100% | 100% | 96% | 99% | 0.628 | 0.645 | 11.8 | 11.4 |
+| No prior, no rooms | 100% | 100% | 97% | 96% | 0.648 | 0.633 | 11.8 | 11.5 |
+| Plain SAC critic | 100% | 100% | 99% | 99% | 0.661 | 0.678 | 11.5 | 11.2 |
+
+Means over the 100 test maps. Seed 0 is the run of the main tables, seed 1 the same configuration trained again with --seed 1 (other initialization, sampling and training buildings). Solved in ≤32 steps: success with a 32-decision limit.
+
+### Ablations against the full model, per training seed and pooled
+
+| Ablation | Δ steps vs full seed 0 [95% CI] | Δ steps vs full seed 1 [95% CI] | Δ steps vs full pooled [95% CI] | p | Δ SPL vs full pooled [95% CI] | p |
+|---|---|---|---|---|---|---|
+| **Ideal, 4 robots** | | | | | | |
+| No prior | +0.7 [-0.7, +2.3] | -1.7 [-3.0, -0.4] | -0.5 [-1.6, +0.7] | 1.000 | +0.020 [-0.003, +0.042] | 1.000 |
+| No prior, no rooms | +0.5 [-0.8, +1.8] | -1.9 [-3.2, -0.7] | -0.7 [-1.8, +0.3] | 1.000 | +0.024 [-0.003, +0.052] | 1.000 |
+| Plain SAC critic | -0.2 [-1.7, +1.3] | -1.0 [-2.6, +0.8] | -0.6 [-1.8, +0.6] | 1.000 | +0.062 [+0.034, +0.093] | 0.001 |
+| **2 robots** | | | | | | |
+| No prior | -2.6 [-6.4, +0.5] | +1.0 [-1.5, +3.3] | -0.8 [-3.0, +1.1] | 1.000 | +0.018 [-0.011, +0.046] | 1.000 |
+| No prior, no rooms | -3.1 [-6.8, 0.0] | +0.1 [-3.2, +3.5] | -1.6 [-4.3, +1.1] | 1.000 | +0.038 [-0.001, +0.075] | 0.755 |
+| Plain SAC critic | -1.6 [-5.5, +2.0] | 0.0 [-3.7, +4.0] | -0.8 [-3.5, +1.9] | 1.000 | +0.027 [-0.008, +0.061] | 1.000 |
+| **8 robots** | | | | | | |
+| No prior | -0.1 [-0.7, +0.3] | -0.5 [-1.1, +0.1] | -0.3 [-0.8, +0.1] | 1.000 | +0.020 [+0.004, +0.037] | 0.299 |
+| No prior, no rooms | -0.2 [-0.7, +0.4] | -0.4 [-1.0, +0.2] | -0.3 [-0.8, +0.2] | 1.000 | +0.024 [+0.004, +0.046] | 0.347 |
+| Plain SAC critic | -0.5 [-1.0, 0.0] | -0.7 [-1.5, 0.0] | -0.6 [-1.1, -0.1] | 0.313 | +0.053 [+0.033, +0.074] | 0.001 |
+| **20 m comm. range** | | | | | | |
+| No prior | +0.8 [-1.1, +2.8] | -1.3 [-2.9, +0.3] | -0.3 [-1.6, +1.2] | 1.000 | +0.019 [-0.005, +0.044] | 1.000 |
+| No prior, no rooms | +0.5 [-1.2, +2.2] | -1.7 [-3.6, +0.2] | -0.6 [-2.1, +1.0] | 1.000 | +0.027 [-0.002, +0.055] | 0.919 |
+| Plain SAC critic | -0.2 [-2.0, +1.7] | -0.3 [-2.3, +1.8] | -0.3 [-1.6, +1.3] | 1.000 | +0.056 [+0.026, +0.089] | 0.019 |
+| **50% drops, 2-step delay** | | | | | | |
+| No prior | +1.6 [-0.5, +3.8] | -0.7 [-2.4, +1.0] | +0.5 [-1.0, +1.9] | 1.000 | +0.002 [-0.021, +0.025] | 1.000 |
+| No prior, no rooms | +0.9 [-1.0, +2.8] | -0.7 [-3.1, +1.5] | +0.1 [-1.8, +1.9] | 1.000 | +0.007 [-0.019, +0.034] | 1.000 |
+| Plain SAC critic | -1.0 [-2.8, +0.7] | -0.4 [-2.9, +1.9] | -0.7 [-2.5, +0.9] | 1.000 | +0.017 [-0.006, +0.042] | 1.000 |
+| **Noisy semantics, fusion** | | | | | | |
+| No prior | -0.2 [-1.7, +1.3] | -2.5 [-4.4, -0.7] | -1.3 [-2.7, -0.1] | 0.769 | +0.035 [+0.008, +0.064] | 0.299 |
+| No prior, no rooms | -0.8 [-2.2, +0.5] | -1.9 [-3.9, 0.0] | -1.4 [-2.6, -0.1] | 0.614 | +0.051 [+0.025, +0.077] | 0.005 |
+| Plain SAC critic | -2.0 [-3.6, -0.6] | -1.8 [-4.0, +0.2] | -1.9 [-3.3, -0.6] | 0.131 | +0.083 [+0.055, +0.112] | 0.001 |
+| **Noisy semantics, no fusion** | | | | | | |
+| No prior | +1.1 [-3.4, +5.5] | +0.7 [-4.0, +5.3] | +0.9 [-1.5, +3.4] | 1.000 | -0.001 [-0.024, +0.022] | 1.000 |
+| No prior, no rooms | +8.8 [+4.0, +14.1] | +6.0 [+1.3, +10.7] | +7.4 [+4.0, +11.0] | 0.001 | -0.042 [-0.069, -0.016] | 0.034 |
+| Plain SAC critic | -1.8 [-6.3, +3.1] | -3.8 [-9.1, +1.5] | -2.8 [-6.2, +0.6] | 1.000 | +0.095 [+0.065, +0.124] | 0.001 |
+| **Drops, delay and noise** | | | | | | |
+| No prior | +3.0 [+1.1, +4.9] | -0.4 [-2.2, +1.4] | +1.3 [-0.1, +2.8] | 1.000 | -0.005 [-0.030, +0.019] | 1.000 |
+| No prior, no rooms | +2.6 [+0.6, +4.9] | +1.1 [-0.9, +3.1] | +1.9 [+0.3, +3.5] | 0.551 | -0.008 [-0.034, +0.018] | 1.000 |
+| Plain SAC critic | +1.5 [-0.5, +3.8] | +1.4 [-0.8, +3.8] | +1.5 [+0.1, +2.9] | 0.813 | +0.001 [-0.021, +0.023] | 1.000 |
+| **Shuffled room labels, 4 robots** | | | | | | |
+| No prior | -0.8 [-2.9, +1.0] | -2.5 [-3.9, -1.2] | -1.7 [-3.0, -0.4] | 0.313 | +0.029 [+0.002, +0.054] | 0.526 |
+| No prior, no rooms | -1.0 [-3.7, +0.8] | -3.3 [-5.0, -1.8] | -2.2 [-3.9, -0.8] | 0.031 | +0.037 [+0.012, +0.062] | 0.106 |
+| Plain SAC critic | -1.2 [-3.7, +0.8] | -2.2 [-4.1, -0.4] | -1.7 [-3.5, -0.3] | 0.566 | +0.063 [+0.038, +0.090] | 0.001 |
+| **Shuffled room labels, 2 robots** | | | | | | |
+| No prior | -4.3 [-8.9, -0.1] | -3.9 [-8.0, -0.6] | -4.1 [-6.8, -1.6] | 0.056 | +0.049 [+0.015, +0.084] | 0.140 |
+| No prior, no rooms | -8.0 [-12.8, -3.7] | -2.9 [-7.6, +1.5] | -5.4 [-8.5, -2.6] | 0.014 | +0.079 [+0.044, +0.115] | 0.004 |
+| Plain SAC critic | -7.6 [-12.2, -3.5] | -2.4 [-6.7, +1.6] | -5.0 [-8.0, -2.2] | 0.027 | +0.067 [+0.033, +0.102] | 0.007 |
+
+Δ = ablation - full model on the same episode (negative steps, positive SPL favour the ablation). Seed k of one configuration is compared with seed k of the other on the same episodes. Pooled: the per-episode difference averaged over the seeds, 95% bootstrap interval over the test episodes and sign-flip permutation p, Holm-corrected over the pooled comparisons of the same family. The interval does not include training variance (two seeds cannot estimate it): agreement between the per-seed columns is the check for that.
+
+### Learned policies against the semantic frontier, per training seed and pooled
+
+| Setting | Δ steps vs semantic seed 0 [95% CI] | Δ steps vs semantic seed 1 [95% CI] | Δ steps vs semantic pooled [95% CI] | p | Δ SPL vs semantic pooled [95% CI] | p |
+|---|---|---|---|---|---|---|
+| **Full model (RTX 5070 run)** | | | | | | |
+| Ideal, 4 robots | -3.4 [-5.2, -1.6] | -2.7 [-4.3, -1.2] | -3.1 [-4.6, -1.6] | 0.002 | +0.004 [-0.032, +0.039] | 1.000 |
+| 2 robots | 0.0 [-3.3, +3.7] | -1.7 [-4.4, +1.3] | -0.9 [-3.3, +1.7] | 1.000 | -0.005 [-0.042, +0.033] | 1.000 |
+| 8 robots | -4.7 [-6.3, -3.3] | -4.7 [-6.3, -3.3] | -4.7 [-6.3, -3.3] | 0.002 | +0.041 [+0.007, +0.074] | 0.481 |
+| 20 m comm. range | -1.3 [-3.1, +0.5] | -0.9 [-2.5, +0.7] | -1.1 [-2.6, +0.4] | 1.000 | -0.027 [-0.061, +0.007] | 1.000 |
+| 50% drops, 2-step delay | -1.2 [-3.4, +1.1] | -0.6 [-3.0, +1.9] | -0.9 [-3.1, +1.2] | 1.000 | -0.022 [-0.057, +0.014] | 1.000 |
+| Noisy semantics, fusion | -3.9 [-6.0, -1.9] | -3.2 [-5.5, -0.9] | -3.6 [-5.6, -1.7] | 0.011 | -0.006 [-0.040, +0.028] | 1.000 |
+| Noisy semantics, no fusion | -19.0 [-25.3, -13.1] | -16.6 [-21.8, -11.7] | -17.8 [-23.1, -13.0] | 0.002 | +0.096 [+0.064, +0.128] | 0.002 |
+| Drops, delay and noise | -2.6 [-4.8, -0.5] | -1.7 [-3.9, +0.3] | -2.1 [-4.2, -0.2] | 0.571 | -0.013 [-0.047, +0.022] | 1.000 |
+| Shuffled room labels, 4 robots | -4.1 [-7.0, -0.8] | -3.5 [-5.9, -1.1] | -3.8 [-6.3, -1.2] | 0.060 | +0.036 [-0.003, +0.075] | 1.000 |
+| Shuffled room labels, 2 robots | +1.6 [-3.9, +7.1] | -2.0 [-7.1, +3.3] | -0.2 [-4.8, +4.4] | 1.000 | -0.030 [-0.073, +0.015] | 1.000 |
+| **No prior** | | | | | | |
+| Ideal, 4 robots | -2.8 [-4.4, -1.2] | -4.4 [-6.1, -2.8] | -3.6 [-5.2, -2.2] | 0.002 | +0.024 [-0.010, +0.057] | 1.000 |
+| 2 robots | -2.7 [-4.8, -0.6] | -0.7 [-3.8, +2.5] | -1.7 [-3.9, +0.5] | 1.000 | +0.013 [-0.024, +0.050] | 1.000 |
+| 8 robots | -4.8 [-6.4, -3.5] | -5.2 [-6.8, -3.8] | -5.0 [-6.6, -3.7] | 0.002 | +0.062 [+0.030, +0.092] | 0.009 |
+| 20 m comm. range | -0.6 [-2.2, +1.2] | -2.2 [-3.8, -0.6] | -1.4 [-2.8, 0.0] | 0.626 | -0.008 [-0.037, +0.022] | 1.000 |
+| 50% drops, 2-step delay | +0.4 [-1.9, +2.8] | -1.3 [-3.5, +1.0] | -0.4 [-2.4, +1.5] | 1.000 | -0.020 [-0.052, +0.012] | 1.000 |
+| Noisy semantics, fusion | -4.1 [-6.3, -2.0] | -5.7 [-7.9, -3.6] | -4.9 [-7.0, -3.0] | 0.002 | +0.029 [-0.006, +0.065] | 1.000 |
+| Noisy semantics, no fusion | -17.9 [-24.0, -12.3] | -15.9 [-21.5, -10.7] | -16.9 [-22.0, -12.1] | 0.002 | +0.096 [+0.065, +0.126] | 0.002 |
+| Drops, delay and noise | +0.4 [-2.2, +2.9] | -2.1 [-4.3, 0.0] | -0.9 [-3.0, +1.2] | 1.000 | -0.018 [-0.052, +0.016] | 1.000 |
+| Shuffled room labels, 4 robots | -4.9 [-7.1, -2.8] | -6.0 [-8.2, -4.1] | -5.4 [-7.6, -3.5] | 0.002 | +0.064 [+0.030, +0.098] | 0.015 |
+| Shuffled room labels, 2 robots | -2.6 [-7.1, +1.8] | -5.9 [-10.2, -2.0] | -4.3 [-8.3, -0.5] | 0.528 | +0.019 [-0.022, +0.061] | 1.000 |
+| **No prior, no rooms** | | | | | | |
+| Ideal, 4 robots | -2.9 [-4.6, -1.3] | -4.6 [-6.3, -3.2] | -3.8 [-5.4, -2.3] | 0.002 | +0.028 [-0.005, +0.060] | 1.000 |
+| 2 robots | -3.2 [-5.3, -1.1] | -1.6 [-4.1, +1.0] | -2.4 [-4.3, -0.5] | 0.251 | +0.033 [+0.004, +0.062] | 0.695 |
+| 8 robots | -4.9 [-6.5, -3.5] | -5.2 [-6.7, -3.8] | -5.0 [-6.6, -3.6] | 0.002 | +0.066 [+0.037, +0.095] | 0.003 |
+| 20 m comm. range | -0.9 [-2.4, +0.7] | -2.6 [-4.1, -1.1] | -1.8 [-3.1, -0.3] | 0.198 | 0.000 [-0.028, +0.027] | 1.000 |
+| 50% drops, 2-step delay | -0.3 [-2.3, +1.7] | -1.3 [-3.2, +0.5] | -0.8 [-2.6, +0.9] | 1.000 | -0.015 [-0.045, +0.015] | 1.000 |
+| Noisy semantics, fusion | -4.7 [-6.8, -2.8] | -5.1 [-7.2, -3.2] | -4.9 [-6.9, -3.1] | 0.002 | +0.045 [+0.015, +0.076] | 0.161 |
+| Noisy semantics, no fusion | -10.2 [-17.0, -3.7] | -10.7 [-16.1, -5.4] | -10.4 [-15.9, -5.2] | 0.002 | +0.054 [+0.021, +0.085] | 0.036 |
+| Drops, delay and noise | +0.1 [-2.5, +2.6] | -0.6 [-2.8, +1.4] | -0.3 [-2.5, +1.8] | 1.000 | -0.021 [-0.051, +0.011] | 1.000 |
+| Shuffled room labels, 4 robots | -5.1 [-7.2, -3.1] | -6.8 [-9.0, -4.8] | -5.9 [-8.1, -4.1] | 0.002 | +0.073 [+0.039, +0.106] | 0.003 |
+| Shuffled room labels, 2 robots | -6.3 [-10.5, -2.7] | -4.8 [-8.5, -1.3] | -5.6 [-9.3, -2.3] | 0.020 | +0.049 [+0.016, +0.083] | 0.161 |
+| **Plain SAC critic** | | | | | | |
+| Ideal, 4 robots | -3.6 [-5.1, -2.2] | -3.8 [-5.6, -1.8] | -3.7 [-5.2, -2.2] | 0.002 | +0.066 [+0.034, +0.099] | 0.008 |
+| 2 robots | -1.6 [-4.3, +1.2] | -1.7 [-4.9, +1.8] | -1.7 [-4.3, +1.1] | 1.000 | +0.022 [-0.017, +0.061] | 1.000 |
+| 8 robots | -5.2 [-6.8, -3.8] | -5.4 [-7.0, -4.0] | -5.3 [-6.9, -3.9] | 0.002 | +0.095 [+0.060, +0.127] | 0.002 |
+| 20 m comm. range | -1.5 [-3.0, 0.0] | -1.2 [-2.8, +0.6] | -1.4 [-2.6, 0.0] | 0.572 | +0.029 [-0.001, +0.060] | 1.000 |
+| 50% drops, 2-step delay | -2.2 [-4.4, -0.1] | -1.0 [-2.9, +0.9] | -1.6 [-3.4, +0.2] | 0.984 | -0.005 [-0.038, +0.028] | 1.000 |
+| Noisy semantics, fusion | -6.0 [-7.9, -4.2] | -5.0 [-7.0, -3.2] | -5.5 [-7.3, -3.8] | 0.002 | +0.077 [+0.046, +0.107] | 0.002 |
+| Noisy semantics, no fusion | -20.8 [-27.1, -14.8] | -20.4 [-26.7, -14.6] | -20.6 [-26.4, -15.1] | 0.002 | +0.191 [+0.157, +0.225] | 0.002 |
+| Drops, delay and noise | -1.0 [-3.4, +1.4] | -0.3 [-3.1, +2.4] | -0.7 [-2.8, +1.3] | 1.000 | -0.012 [-0.044, +0.021] | 1.000 |
+| Shuffled room labels, 4 robots | -5.3 [-7.7, -3.1] | -5.7 [-8.0, -3.6] | -5.5 [-7.7, -3.5] | 0.002 | +0.099 [+0.066, +0.132] | 0.002 |
+| Shuffled room labels, 2 robots | -6.0 [-9.9, -2.4] | -4.3 [-8.9, -0.1] | -5.2 [-9.2, -1.5] | 0.160 | +0.037 [-0.008, +0.083] | 1.000 |
+
+Δ = policy - semantic frontier on the same episode (negative steps: the policy finds the target sooner). The baseline has no training seed: every seed meets the same baseline episodes. Seed k of one configuration is compared with seed k of the other on the same episodes. Pooled: the per-episode difference averaged over the seeds, 95% bootstrap interval over the test episodes and sign-flip permutation p, Holm-corrected over the pooled comparisons of the same family. The interval does not include training variance (two seeds cannot estimate it): agreement between the per-seed columns is the check for that.
+
+### Does the policy use the semantics? Test-time checks per training seed and pooled
+
+| Planner | Change at test time | Robots | Δ steps after - before seed 0 [95% CI] | Δ steps after - before seed 1 [95% CI] | Δ steps after - before pooled [95% CI] | p | Δ SPL after - before pooled [95% CI] | p |
+|---|---|---|---|---|---|---|---|---|
+| **Semantic features zeroed at test, same trained model** | | | | | | | | |
+| Full model (RTX 5070 run) | prior and rooms zeroed | 4 | +1.7 [+0.3, +3.4] | +1.5 [-0.5, +3.4] | +1.6 [+0.3, +3.0] | 0.181 | -0.041 [-0.072, -0.010] | 0.120 |
+| Full model (RTX 5070 run) | prior and rooms zeroed | 2 | -0.2 [-4.0, +3.0] | +4.3 [+1.0, +7.8] | +2.1 [-0.6, +4.6] | 1.000 | -0.064 [-0.098, -0.028] | 0.006 |
+| Full model (RTX 5070 run) | prior and rooms zeroed | 8 | +0.2 [-0.5, +0.9] | +0.7 [-0.1, +1.5] | +0.4 [-0.2, +1.0] | 1.000 | -0.016 [-0.038, +0.006] | 1.000 |
+| **Room labels shuffled at test, same episodes** | | | | | | | | |
+| Full model (RTX 5070 run) | room labels shuffled | 4 | +1.5 [-0.4, +4.0] | +1.4 [0.0, +2.9] | +1.5 [+0.1, +3.0] | 0.377 | -0.013 [-0.039, +0.014] | 1.000 |
+| Full model (RTX 5070 run) | room labels shuffled | 2 | +4.8 [-0.4, +9.8] | +2.9 [-1.2, +7.4] | +3.9 [+0.9, +7.1] | 0.172 | -0.041 [-0.074, -0.009] | 0.147 |
+| No prior | room labels shuffled | 4 | 0.0 [-1.3, +1.5] | +0.6 [-0.3, +1.5] | +0.3 [-0.5, +1.2] | 1.000 | -0.004 [-0.023, +0.014] | 1.000 |
+| No prior | room labels shuffled | 2 | +3.2 [+0.6, +6.2] | -2.0 [-4.7, +0.6] | +0.6 [-1.2, +2.4] | 1.000 | -0.010 [-0.036, +0.017] | 1.000 |
+| No prior, no rooms | room labels shuffled | 4 | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 1.000 | 0.000 [0.000, 0.000] | 1.000 |
+| No prior, no rooms | room labels shuffled | 2 | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 1.000 | 0.000 [0.000, 0.000] | 1.000 |
+| Plain SAC critic | room labels shuffled | 4 | +0.5 [-0.4, +1.3] | +0.2 [-0.7, +1.2] | +0.3 [-0.3, +0.9] | 1.000 | -0.012 [-0.028, +0.004] | 1.000 |
+| Plain SAC critic | room labels shuffled | 2 | -1.2 [-3.7, +1.1] | +0.6 [-2.6, +3.7] | -0.3 [-1.9, +1.3] | 1.000 | -0.001 [-0.025, +0.023] | 1.000 |
+
+Δ = after - before on the same episode (positive steps, negative SPL: the change hurts, so the policy was using that information). Seed k of one configuration is compared with seed k of the other on the same episodes. Pooled: the per-episode difference averaged over the seeds, 95% bootstrap interval over the test episodes and sign-flip permutation p, Holm-corrected over the pooled comparisons of the same family. The interval does not include training variance (two seeds cannot estimate it): agreement between the per-seed columns is the check for that.
+
 ### Training runs
 
 | Run | Exp. | Hardware | Episodes | Sessions | Hours | s / update | GPU mem. (GB) | Success last 512 ep. | SPL last 512 ep. | Steps last 512 ep. |
 |---|---|---|---|---|---|---|---|---|---|---|
-| e1_pc | E1 | RTX 5070 Laptop, batch 128 | 3,982 | 2 | 4.8 | 0.50 | 6.3 | 100% | 0.577 | 12.4 |
-| e2a | E2a | RTX 5070 Laptop, batch 128 | 3,990 | 2 | 2.4 | 0.53 | 6.3 | 100% | 0.584 | 12.3 |
-| e2b | E2b | RTX 5070 Laptop, batch 128 | 3,977 | 1 | 2.3 | 0.51 | 6.5 | 100% | 0.603 | 11.7 |
-| e4 | E4 | RTX 5070 Laptop, batch 128 | 3,978 | 1 | 1.5 | 0.33 | 6.6 | 100% | 0.620 | 11.7 |
-| e1 | E1 | Colab T4, batch 256 | 3,997 | 2 | 9.8 | - | - | 100% | 0.591 | 12.2 |
+| e1_pc | E1 | RTX 5070 Laptop, batch 128, 4 workers | 3,982 | 2 | 4.8 | 0.50 | 6.3 | 100% | 0.577 | 12.4 |
+| e1_pc_s1 | E1 | RTX 5070 Laptop, batch 128, 8 workers | 3,985 | 1 | 2.3 | 0.53 | 6.6 | 100% | 0.587 | 12.5 |
+| e2a | E2a | RTX 5070 Laptop, batch 128, 4 workers | 3,990 | 2 | 2.4 | 0.53 | 6.3 | 100% | 0.584 | 12.3 |
+| e2a_s1 | E2a | RTX 5070 Laptop, batch 128, 8 workers | 3,985 | 1 | 2.3 | 0.52 | 6.6 | 100% | 0.594 | 12.5 |
+| e2b | E2b | RTX 5070 Laptop, batch 128, 4 workers | 3,977 | 1 | 2.3 | 0.51 | 6.5 | 100% | 0.603 | 11.7 |
+| e2b_s1 | E2b | RTX 5070 Laptop, batch 128, 8 workers | 3,986 | 1 | 2.3 | 0.52 | 6.5 | 100% | 0.575 | 12.9 |
+| e4 | E4 | RTX 5070 Laptop, batch 128, 4 workers | 3,978 | 1 | 1.5 | 0.33 | 6.6 | 100% | 0.620 | 11.7 |
+| e4_s1 | E4 | RTX 5070 Laptop, batch 128, 8 workers | 3,983 | 1 | 1.5 | 0.33 | 6.6 | 100% | 0.624 | 12.0 |
+| e1 | E1 | Colab T4, batch 256, 2 workers | 3,997 | 2 | 9.8 | - | - | 100% | 0.591 | 12.2 |
 
 Hours: sum of the training sessions in the TensorBoard logs (restarts excluded). Last 512 episodes: training episodes with exploration, not the test maps.
 
@@ -350,6 +531,18 @@ Hours: sum of the training sessions in the TensorBoard logs (restarts excluded).
 **semantics_check**. Does the policy use the semantics? Mean paired difference per episode with 95% bootstrap interval when the semantic features are zeroed (top) or the room labels are shuffled (bottom) at test time. Right of zero in steps and left of zero in SPL mean that the change hurts, i.e. the planner was using that information.
 
 ![semantics_check](figures/semantics_check.png)
+
+**seeds_ablation**. Ablations against the full model for each training seed: seed k of the ablation against seed k of the full model on the same episodes, mean paired difference with 95% bootstrap interval. Left of zero in steps and right of zero in SPL favour the ablation. Five of the test settings; all of them are in the seeds_ablations table.
+
+![seeds_ablation](figures/seeds_ablation.png)
+
+**seeds_policy_vs_semantic**. Learned policies against the semantic frontier for each training seed, mean paired difference per episode with 95% bootstrap interval. Left of zero in steps and right of zero in SPL: the policy is better.
+
+![seeds_policy_vs_semantic](figures/seeds_policy_vs_semantic.png)
+
+**seeds_semantics**. Does the policy use the semantics? Test-time checks for each training seed, mean paired difference per episode (after - before) with 95% bootstrap interval. Right of zero in steps and left of zero in SPL: the change hurts, so the policy was using that information.
+
+![seeds_semantics](figures/seeds_semantics.png)
 
 **team_size**. Team size generalization: every policy is trained with 4 robots and tested zero-shot with 2 and 8. Means over the 100 test maps with 95% intervals.
 
@@ -378,3 +571,7 @@ Hours: sum of the training sessions in the TensorBoard logs (restarts excluded).
 **training_replicates**. Two independent trainings of the full model: Colab T4 with batch 256 and RTX 5070 with batch 128. Each point is the mean of 32 training episodes; lines are a trailing mean over 8 points (about 256 episodes). Training episodes use random maps and sampled actions.
 
 ![training_replicates](figures/training_replicates.png)
+
+**training_seeds**. Training curves of every configuration for each training seed (steps per training episode, log scale). Seed 0 is the run of the main figures. Each point is the mean of 32 training episodes; lines are a trailing mean over 8 points (about 256 episodes). Training episodes use random maps and sampled actions.
+
+![training_seeds](figures/training_seeds.png)
