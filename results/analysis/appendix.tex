@@ -11,82 +11,114 @@
 \input{\analysisdir tables/team_size}
 \input{\analysisdir tables/robustness}
 \input{\analysisdir tables/baselines}
+\input{\analysisdir tables/seeds_results}
+\input{\analysisdir tables/seeds_ablations}
+\input{\analysisdir tables/seeds_policy_vs_semantic}
+\input{\analysisdir tables/seeds_semantics}
 \input{\analysisdir tables/training}
 \clearpage
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/overview_ideal.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/overview_ideal.pdf}
   \caption{Test results with 4 robots and an ideal channel on the 100 test maps: success rate (Wilson interval), SPL and steps to find the target (t interval), 95\% intervals.}
   \label{fig:overview_ideal}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/ablation_paired.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/ablation_paired.pdf}
   \caption{Ablations against the full model (RTX 5070 run): mean paired difference per episode with 95\% bootstrap interval. Left of zero in steps and right of zero in SPL favour the ablation. Only the ideal 4-robot setting was seen in training.}
   \label{fig:ablation_paired}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/ablation_paired_main.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/ablation_paired_main.pdf}
   \caption{Ablations against the full model (RTX 5070 run): mean paired difference per episode with 95\% bootstrap interval. Left of zero in steps and right of zero in SPL favour the ablation. Only the ideal 4-robot setting was seen in training. Five of the test settings; all of them are in the ablation\_paired figure.}
   \label{fig:ablation_paired_main}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/semantics_check.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/semantics_check.pdf}
   \caption{Does the policy use the semantics? Mean paired difference per episode with 95\% bootstrap interval when the semantic features are zeroed (top) or the room labels are shuffled (bottom) at test time. Right of zero in steps and left of zero in SPL mean that the change hurts, i.e. the planner was using that information.}
   \label{fig:semantics_check}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/team_size.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/seeds_ablation.pdf}
+  \caption{Ablations against the full model for each training seed: seed k of the ablation against seed k of the full model on the same episodes, mean paired difference with 95\% bootstrap interval. Left of zero in steps and right of zero in SPL favour the ablation. Five of the test settings; all of them are in the seeds\_ablations table.}
+  \label{fig:seeds_ablation}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/seeds_policy_vs_semantic.pdf}
+  \caption{Learned policies against the semantic frontier for each training seed, mean paired difference per episode with 95\% bootstrap interval. Left of zero in steps and right of zero in SPL: the policy is better.}
+  \label{fig:seeds_policy_vs_semantic}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/seeds_semantics.pdf}
+  \caption{Does the policy use the semantics? Test-time checks for each training seed, mean paired difference per episode (after - before) with 95\% bootstrap interval. Right of zero in steps and left of zero in SPL: the change hurts, so the policy was using that information.}
+  \label{fig:seeds_semantics}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/team_size.pdf}
   \caption{Team size generalization: every policy is trained with 4 robots and tested zero-shot with 2 and 8. Means over the 100 test maps with 95\% intervals.}
   \label{fig:team_size}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/robustness.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/robustness.pdf}
   \caption{Full model and semantic frontier in every test setting. Left: SPL with 95\% interval. Right: paired difference in steps (negative: the policy finds the target sooner). Only the ideal 4-robot setting was seen in training.}
   \label{fig:robustness}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/steps_ecdf.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/steps_ecdf.pdf}
   \caption{Success rate as a function of the step limit: share of the 100 test episodes solved within a given number of decisions (equivalent to evaluating with that limit). Curves that stay below 1 have episodes not solved within 128 decisions.}
   \label{fig:steps_ecdf}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/episode_scatter.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/episode_scatter.pdf}
   \caption{Steps per test episode, full model (rtx 5070 run) against the semantic frontier on the same episode (log scale, small jitter so ties stay visible). Points below the diagonal are episodes the policy solves sooner; 128 steps is a failure.}
   \label{fig:episode_scatter}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/baselines.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/baselines.pdf}
   \caption{Frontier baselines with an ideal channel, means with 95\% intervals. Hollow markers: frontier claims disabled.}
   \label{fig:baselines}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/training_curves.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/training_curves.pdf}
   \caption{Training curves of the full model and of the ablations (4 robots). Each point is the mean of 32 training episodes; lines are a trailing mean over 8 points (about 256 episodes). Training episodes use random maps and sampled actions.}
   \label{fig:training_curves}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=\linewidth]{\analysisdir figures/training_replicates.pdf}
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/training_replicates.pdf}
   \caption{Two independent trainings of the full model: Colab T4 with batch 256 and RTX 5070 with batch 128. Each point is the mean of 32 training episodes; lines are a trailing mean over 8 points (about 256 episodes). Training episodes use random maps and sampled actions.}
   \label{fig:training_replicates}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{\analysisdir figures/training_seeds.pdf}
+  \caption{Training curves of every configuration for each training seed (steps per training episode, log scale). Seed 0 is the run of the main figures. Each point is the mean of 32 training episodes; lines are a trailing mean over 8 points (about 256 episodes). Training episodes use random maps and sampled actions.}
+  \label{fig:training_seeds}
 \end{figure}

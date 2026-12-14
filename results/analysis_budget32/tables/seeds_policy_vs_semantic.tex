@@ -1,0 +1,77 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Learned policies against the semantic frontier, per training seed and pooled}
+  \label{tab:seeds_policy_vs_semantic}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Setting & \makecell[r]{$\Delta$ steps vs semantic\\{}seed 0 [95\% CI]} & \makecell[r]{$\Delta$ steps vs semantic\\{}seed 1 [95\% CI]} & \makecell[r]{$\Delta$ steps vs semantic\\{}pooled [95\% CI]} & p & \makecell[r]{$\Delta$ SPL vs semantic\\{}pooled [95\% CI]} & p \\
+    \midrule
+    \multicolumn{7}{l}{\textit{Full model (RTX 5070 run)}} \\
+    Ideal, 4 robots & \makecell[r]{$-$1.8\\\scriptsize [$-$2.9, $-$0.6]} & \makecell[r]{$-$1.3\\\scriptsize [$-$2.4, $-$0.2]} & \makecell[r]{$-$1.5\\\scriptsize [$-$2.5, $-$0.6]} & 0.033 & \makecell[r]{$+$0.019\\\scriptsize [$-$0.024, $+$0.062]} & 1.000 \\
+    2 robots & \makecell[r]{$-$0.5\\\scriptsize [$-$1.9, $+$1.0]} & \makecell[r]{$-$0.9\\\scriptsize [$-$2.2, $+$0.5]} & \makecell[r]{$-$0.7\\\scriptsize [$-$1.9, $+$0.5]} & 1.000 & \makecell[r]{$+$0.027\\\scriptsize [$-$0.025, $+$0.079]} & 1.000 \\
+    8 robots & \makecell[r]{$-$3.1\\\scriptsize [$-$4.1, $-$2.2]} & \makecell[r]{$-$3.2\\\scriptsize [$-$4.2, $-$2.3]} & \makecell[r]{$-$3.2\\\scriptsize [$-$4.1, $-$2.3]} & 0.002 & \makecell[r]{$+$0.082\\\scriptsize [$+$0.036, $+$0.129]} & 0.022 \\
+    20 m comm. range & \makecell[r]{$-$0.9\\\scriptsize [$-$2.0, $+$0.3]} & \makecell[r]{$-$0.7\\\scriptsize [$-$1.7, $+$0.3]} & \makecell[r]{$-$0.8\\\scriptsize [$-$1.7, $+$0.1]} & 1.000 & \makecell[r]{$-$0.017\\\scriptsize [$-$0.061, $+$0.028]} & 1.000 \\
+    50\% drops, 2-step delay & \makecell[r]{$-$0.7\\\scriptsize [$-$1.8, $+$0.6]} & \makecell[r]{$-$0.4\\\scriptsize [$-$1.5, $+$0.7]} & \makecell[r]{$-$0.5\\\scriptsize [$-$1.6, $+$0.5]} & 1.000 & \makecell[r]{$-$0.006\\\scriptsize [$-$0.048, $+$0.036]} & 1.000 \\
+    Noisy semantics, fusion & \makecell[r]{$-$1.5\\\scriptsize [$-$2.6, $-$0.3]} & \makecell[r]{$-$1.1\\\scriptsize [$-$2.2, $+$0.1]} & \makecell[r]{$-$1.3\\\scriptsize [$-$2.2, $-$0.3]} & 0.198 & \makecell[r]{$+$0.021\\\scriptsize [$-$0.024, $+$0.068]} & 1.000 \\
+    Noisy semantics, no fusion & \makecell[r]{$-$3.8\\\scriptsize [$-$5.2, $-$2.5]} & \makecell[r]{$-$3.3\\\scriptsize [$-$4.5, $-$2.1]} & \makecell[r]{$-$3.5\\\scriptsize [$-$4.6, $-$2.5]} & 0.002 & \makecell[r]{$+$0.092\\\scriptsize [$+$0.057, $+$0.125]} & 0.002 \\
+    Drops, delay and noise & \makecell[r]{$-$1.1\\\scriptsize [$-$2.2, $-$0.1]} & \makecell[r]{$-$0.7\\\scriptsize [$-$1.8, $+$0.3]} & \makecell[r]{$-$0.9\\\scriptsize [$-$1.9, $+$0.1]} & 1.000 & \makecell[r]{$+$0.002\\\scriptsize [$-$0.040, $+$0.045]} & 1.000 \\
+    Shuffled room labels, 4 robots & \makecell[r]{$-$2.2\\\scriptsize [$-$3.4, $-$0.9]} & \makecell[r]{$-$1.1\\\scriptsize [$-$2.5, $+$0.2]} & \makecell[r]{$-$1.7\\\scriptsize [$-$2.8, $-$0.5]} & 0.119 & \makecell[r]{$+$0.038\\\scriptsize [$-$0.008, $+$0.084]} & 1.000 \\
+    Shuffled room labels, 2 robots & \makecell[r]{$+$0.6\\\scriptsize [$-$1.0, $+$2.1]} & \makecell[r]{$+$0.5\\\scriptsize [$-$1.0, $+$1.9]} & \makecell[r]{$+$0.5\\\scriptsize [$-$0.8, $+$1.8]} & 1.000 & \makecell[r]{$-$0.024\\\scriptsize [$-$0.077, $+$0.032]} & 1.000 \\
+    \midrule
+    \multicolumn{7}{l}{\textit{No prior}} \\
+    Ideal, 4 robots & \makecell[r]{$-$1.3\\\scriptsize [$-$2.4, $-$0.2]} & \makecell[r]{$-$2.6\\\scriptsize [$-$3.5, $-$1.6]} & \makecell[r]{$-$1.9\\\scriptsize [$-$2.9, $-$1.0]} & 0.002 & \makecell[r]{$+$0.043\\\scriptsize [$+$0.001, $+$0.085]} & 1.000 \\
+    2 robots & \makecell[r]{$-$0.7\\\scriptsize [$-$1.9, $+$0.5]} & \makecell[r]{$-$0.5\\\scriptsize [$-$2.0, $+$1.2]} & \makecell[r]{$-$0.6\\\scriptsize [$-$1.8, $+$0.7]} & 1.000 & \makecell[r]{$+$0.026\\\scriptsize [$-$0.023, $+$0.077]} & 1.000 \\
+    8 robots & \makecell[r]{$-$3.3\\\scriptsize [$-$4.2, $-$2.4]} & \makecell[r]{$-$3.5\\\scriptsize [$-$4.4, $-$2.7]} & \makecell[r]{$-$3.4\\\scriptsize [$-$4.3, $-$2.6]} & 0.002 & \makecell[r]{$+$0.103\\\scriptsize [$+$0.061, $+$0.148]} & 0.003 \\
+    20 m comm. range & \makecell[r]{$-$0.5\\\scriptsize [$-$1.5, $+$0.6]} & \makecell[r]{$-$1.6\\\scriptsize [$-$2.5, $-$0.7]} & \makecell[r]{$-$1.0\\\scriptsize [$-$1.9, $-$0.2]} & 0.213 & \makecell[r]{0.000\\\scriptsize [$-$0.037, $+$0.039]} & 1.000 \\
+    50\% drops, 2-step delay & \makecell[r]{$+$0.6\\\scriptsize [$-$0.6, $+$1.7]} & \makecell[r]{$-$0.4\\\scriptsize [$-$1.5, $+$0.7]} & \makecell[r]{$+$0.1\\\scriptsize [$-$0.9, $+$1.0]} & 1.000 & \makecell[r]{$-$0.006\\\scriptsize [$-$0.049, $+$0.038]} & 1.000 \\
+    Noisy semantics, fusion & \makecell[r]{$-$1.6\\\scriptsize [$-$2.9, $-$0.4]} & \makecell[r]{$-$2.1\\\scriptsize [$-$3.2, $-$1.1]} & \makecell[r]{$-$1.9\\\scriptsize [$-$2.9, $-$0.9]} & 0.004 & \makecell[r]{$+$0.059\\\scriptsize [$+$0.012, $+$0.110]} & 0.534 \\
+    Noisy semantics, no fusion & \makecell[r]{$-$3.2\\\scriptsize [$-$4.5, $-$2.0]} & \makecell[r]{$-$2.8\\\scriptsize [$-$4.1, $-$1.6]} & \makecell[r]{$-$3.0\\\scriptsize [$-$4.2, $-$1.9]} & 0.002 & \makecell[r]{$+$0.092\\\scriptsize [$+$0.057, $+$0.127]} & 0.002 \\
+    Drops, delay and noise & \makecell[r]{$+$0.5\\\scriptsize [$-$0.5, $+$1.5]} & \makecell[r]{$-$0.9\\\scriptsize [$-$2.0, $+$0.2]} & \makecell[r]{$-$0.2\\\scriptsize [$-$1.1, $+$0.7]} & 1.000 & \makecell[r]{$-$0.011\\\scriptsize [$-$0.052, $+$0.031]} & 1.000 \\
+    Shuffled room labels, 4 robots & \makecell[r]{$-$2.8\\\scriptsize [$-$3.7, $-$1.9]} & \makecell[r]{$-$3.1\\\scriptsize [$-$4.0, $-$2.2]} & \makecell[r]{$-$3.0\\\scriptsize [$-$3.8, $-$2.1]} & 0.002 & \makecell[r]{$+$0.078\\\scriptsize [$+$0.036, $+$0.120]} & 0.015 \\
+    Shuffled room labels, 2 robots & \makecell[r]{$+$0.4\\\scriptsize [$-$1.2, $+$2.1]} & \makecell[r]{$-$0.8\\\scriptsize [$-$2.0, $+$0.5]} & \makecell[r]{$-$0.2\\\scriptsize [$-$1.4, $+$1.1]} & 1.000 & \makecell[r]{$+$0.021\\\scriptsize [$-$0.033, $+$0.076]} & 1.000 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Learned policies against the semantic frontier, per training seed and pooled (continued)}
+  \label{tab:seeds_policy_vs_semantic-2}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Setting & \makecell[r]{$\Delta$ steps vs semantic\\{}seed 0 [95\% CI]} & \makecell[r]{$\Delta$ steps vs semantic\\{}seed 1 [95\% CI]} & \makecell[r]{$\Delta$ steps vs semantic\\{}pooled [95\% CI]} & p & \makecell[r]{$\Delta$ SPL vs semantic\\{}pooled [95\% CI]} & p \\
+    \midrule
+    \multicolumn{7}{l}{\textit{No prior, no rooms}} \\
+    Ideal, 4 robots & \makecell[r]{$-$1.2\\\scriptsize [$-$2.2, $-$0.1]} & \makecell[r]{$-$2.6\\\scriptsize [$-$3.4, $-$1.8]} & \makecell[r]{$-$1.9\\\scriptsize [$-$2.8, $-$1.1]} & 0.002 & \makecell[r]{$+$0.038\\\scriptsize [$-$0.003, $+$0.080]} & 1.000 \\
+    2 robots & \makecell[r]{$-$1.4\\\scriptsize [$-$2.3, $-$0.5]} & \makecell[r]{$-$1.0\\\scriptsize [$-$2.1, 0.0]} & \makecell[r]{$-$1.2\\\scriptsize [$-$2.1, $-$0.4]} & 0.119 & \makecell[r]{$+$0.040\\\scriptsize [$+$0.003, $+$0.079]} & 1.000 \\
+    8 robots & \makecell[r]{$-$3.4\\\scriptsize [$-$4.4, $-$2.4]} & \makecell[r]{$-$3.6\\\scriptsize [$-$4.6, $-$2.7]} & \makecell[r]{$-$3.5\\\scriptsize [$-$4.5, $-$2.6]} & 0.002 & \makecell[r]{$+$0.105\\\scriptsize [$+$0.065, $+$0.148]} & 0.002 \\
+    20 m comm. range & \makecell[r]{$-$0.7\\\scriptsize [$-$1.6, $+$0.3]} & \makecell[r]{$-$1.9\\\scriptsize [$-$2.4, $-$1.3]} & \makecell[r]{$-$1.3\\\scriptsize [$-$1.9, $-$0.6]} & 0.005 & \makecell[r]{$+$0.011\\\scriptsize [$-$0.024, $+$0.045]} & 1.000 \\
+    50\% drops, 2-step delay & \makecell[r]{$-$0.3\\\scriptsize [$-$1.3, $+$0.7]} & \makecell[r]{$-$0.2\\\scriptsize [$-$1.2, $+$0.8]} & \makecell[r]{$-$0.3\\\scriptsize [$-$1.1, $+$0.6]} & 1.000 & \makecell[r]{$-$0.003\\\scriptsize [$-$0.044, $+$0.039]} & 1.000 \\
+    Noisy semantics, fusion & \makecell[r]{$-$2.1\\\scriptsize [$-$3.1, $-$1.1]} & \makecell[r]{$-$2.3\\\scriptsize [$-$3.1, $-$1.4]} & \makecell[r]{$-$2.2\\\scriptsize [$-$3.0, $-$1.4]} & 0.002 & \makecell[r]{$+$0.070\\\scriptsize [$+$0.027, $+$0.116]} & 0.062 \\
+    Noisy semantics, no fusion & \makecell[r]{$-$1.7\\\scriptsize [$-$3.0, $-$0.5]} & \makecell[r]{$-$2.6\\\scriptsize [$-$3.8, $-$1.4]} & \makecell[r]{$-$2.2\\\scriptsize [$-$3.2, $-$1.1]} & 0.007 & \makecell[r]{$+$0.055\\\scriptsize [$+$0.017, $+$0.090]} & 0.126 \\
+    Drops, delay and noise & \makecell[r]{$-$0.4\\\scriptsize [$-$1.4, $+$0.6]} & \makecell[r]{$+$0.7\\\scriptsize [$-$0.3, $+$1.8]} & \makecell[r]{$+$0.2\\\scriptsize [$-$0.8, $+$1.1]} & 1.000 & \makecell[r]{$-$0.014\\\scriptsize [$-$0.053, $+$0.027]} & 1.000 \\
+    Shuffled room labels, 4 robots & \makecell[r]{$-$2.3\\\scriptsize [$-$3.3, $-$1.3]} & \makecell[r]{$-$3.7\\\scriptsize [$-$4.6, $-$2.9]} & \makecell[r]{$-$3.0\\\scriptsize [$-$3.9, $-$2.2]} & 0.002 & \makecell[r]{$+$0.086\\\scriptsize [$+$0.044, $+$0.129]} & 0.003 \\
+    Shuffled room labels, 2 robots & \makecell[r]{$-$1.2\\\scriptsize [$-$2.2, $-$0.2]} & \makecell[r]{$-$0.8\\\scriptsize [$-$2.1, $+$0.3]} & \makecell[r]{$-$1.0\\\scriptsize [$-$2.0, $-$0.1]} & 0.664 & \makecell[r]{$+$0.043\\\scriptsize [0.000, $+$0.089]} & 1.000 \\
+    \midrule
+    \multicolumn{7}{l}{\textit{Plain SAC critic}} \\
+    Ideal, 4 robots & \makecell[r]{$-$2.0\\\scriptsize [$-$3.0, $-$1.0]} & \makecell[r]{$-$2.2\\\scriptsize [$-$3.0, $-$1.3]} & \makecell[r]{$-$2.1\\\scriptsize [$-$2.9, $-$1.3]} & 0.002 & \makecell[r]{$+$0.082\\\scriptsize [$+$0.043, $+$0.121]} & 0.003 \\
+    2 robots & \makecell[r]{$-$0.8\\\scriptsize [$-$2.2, $+$0.6]} & \makecell[r]{$-$1.2\\\scriptsize [$-$2.5, $+$0.1]} & \makecell[r]{$-$1.0\\\scriptsize [$-$2.2, $+$0.2]} & 1.000 & \makecell[r]{$+$0.031\\\scriptsize [$-$0.017, $+$0.079]} & 1.000 \\
+    8 robots & \makecell[r]{$-$3.5\\\scriptsize [$-$4.4, $-$2.6]} & \makecell[r]{$-$3.8\\\scriptsize [$-$4.7, $-$2.9]} & \makecell[r]{$-$3.6\\\scriptsize [$-$4.5, $-$2.7]} & 0.002 & \makecell[r]{$+$0.143\\\scriptsize [$+$0.097, $+$0.191]} & 0.002 \\
+    20 m comm. range & \makecell[r]{$-$1.1\\\scriptsize [$-$1.9, $-$0.2]} & \makecell[r]{$-$1.6\\\scriptsize [$-$2.3, $-$0.8]} & \makecell[r]{$-$1.3\\\scriptsize [$-$2.0, $-$0.6]} & 0.004 & \makecell[r]{$+$0.032\\\scriptsize [$-$0.004, $+$0.068]} & 1.000 \\
+    50\% drops, 2-step delay & \makecell[r]{$-$0.8\\\scriptsize [$-$2.0, $+$0.3]} & \makecell[r]{$-$0.6\\\scriptsize [$-$1.7, $+$0.5]} & \makecell[r]{$-$0.7\\\scriptsize [$-$1.7, $+$0.3]} & 1.000 & \makecell[r]{$+$0.002\\\scriptsize [$-$0.042, $+$0.046]} & 1.000 \\
+    Noisy semantics, fusion & \makecell[r]{$-$3.0\\\scriptsize [$-$3.9, $-$2.1]} & \makecell[r]{$-$2.7\\\scriptsize [$-$3.6, $-$1.7]} & \makecell[r]{$-$2.8\\\scriptsize [$-$3.7, $-$2.0]} & 0.002 & \makecell[r]{$+$0.120\\\scriptsize [$+$0.077, $+$0.164]} & 0.002 \\
+    Noisy semantics, no fusion & \makecell[r]{$-$5.1\\\scriptsize [$-$6.3, $-$3.9]} & \makecell[r]{$-$4.9\\\scriptsize [$-$6.2, $-$3.6]} & \makecell[r]{$-$5.0\\\scriptsize [$-$6.1, $-$3.9]} & 0.002 & \makecell[r]{$+$0.193\\\scriptsize [$+$0.155, $+$0.230]} & 0.002 \\
+    Drops, delay and noise & \makecell[r]{$-$0.4\\\scriptsize [$-$1.5, $+$0.8]} & \makecell[r]{$-$0.7\\\scriptsize [$-$1.8, $+$0.5]} & \makecell[r]{$-$0.5\\\scriptsize [$-$1.5, $+$0.4]} & 1.000 & \makecell[r]{$+$0.005\\\scriptsize [$-$0.037, $+$0.047]} & 1.000 \\
+    Shuffled room labels, 4 robots & \makecell[r]{$-$2.8\\\scriptsize [$-$3.9, $-$1.8]} & \makecell[r]{$-$3.3\\\scriptsize [$-$4.3, $-$2.4]} & \makecell[r]{$-$3.1\\\scriptsize [$-$4.0, $-$2.2]} & 0.002 & \makecell[r]{$+$0.106\\\scriptsize [$+$0.068, $+$0.146]} & 0.002 \\
+    Shuffled room labels, 2 robots & \makecell[r]{$-$1.3\\\scriptsize [$-$2.7, $+$0.1]} & \makecell[r]{$-$0.7\\\scriptsize [$-$2.1, $+$0.8]} & \makecell[r]{$-$1.0\\\scriptsize [$-$2.2, $+$0.4]} & 1.000 & \makecell[r]{$+$0.037\\\scriptsize [$-$0.017, $+$0.092]} & 1.000 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize $\Delta$ = policy - semantic frontier on the same episode (negative steps: the policy finds the target sooner). The baseline has no training seed: every seed meets the same baseline episodes. Seed k of one configuration is compared with seed k of the other on the same episodes. Pooled: the per-episode difference averaged over the seeds, 95\% bootstrap interval over the test episodes and sign-flip permutation p, Holm-corrected over the pooled comparisons of the same family. The interval does not include training variance (two seeds cannot estimate it): agreement between the per-seed columns is the check for that.}
+\end{table}

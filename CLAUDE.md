@@ -17,7 +17,7 @@ Phase 2 (E5/E6): degraded channel (`COMM_RANGE`, `COMM_DROP_PROB`, `COMM_DELAY`)
 observations (`ROOM_NOISE_PROB`, `OBJ_FN_PROB`, `OBJ_FP_PROB`, `SEMANTIC_FUSION` per-class majority
 count fusion in `LocalBelief.fuse`) are implemented and off by default (`0.0`).
 
-Progress (14 December): E1 trained to 4,004 episodes on Colab T4 (`runs/e1/`) and again on the RTX 5070 (`runs/e1_pc/`, batch 128, the reference for the ablations); ablations E2a (`--no-prior`), E2b (`--no-prior --no-room`) and E4 (`--train-algo 0`) trained on the RTX 5070. Every run is evaluated in all suite settings (`results/<run>_*.csv`, `results/<run>_suite.md`) on platforms that reproduce the x86-64 Linux reference (see Reproducibility), including the supervisor's semantics checks (shuffled room labels; features zeroed at test, tags `e1_pc_zprior` / `e1_pc_zsem`); `results/analysis/` holds the report tables and figures and `results/analysis_budget32/` the same with a 32-decision limit. Remaining: a second seed per configuration (`--seed 1`, run names `<run>_s1`), report, presentation.
+Progress (14 December): E1 trained to 4,004 episodes on Colab T4 (`runs/e1/`) and again on the RTX 5070 (`runs/e1_pc/`, batch 128, the reference for the ablations); ablations E2a (`--no-prior`), E2b (`--no-prior --no-room`) and E4 (`--train-algo 0`) trained on the RTX 5070. The four RTX 5070 configurations also have a second training seed (`--seed 1`, run names `<run>_s1`, 8 rollout workers instead of 4). Every run is evaluated in all suite settings (`results/<run>_*.csv`, `results/<run>_suite.md`) on platforms that reproduce the x86-64 Linux reference (see Reproducibility), including the supervisor's semantics checks (shuffled room labels; features zeroed at test, tags `e1_pc_zprior` / `e1_pc_zsem` / `e1_pc_s1_zsem`); `results/analysis/` holds the report tables and figures (main tables on the first seed, `seeds_*` tables and figures per seed and pooled) and `results/analysis_budget32/` the same with a 32-decision limit. Remaining: report, presentation.
 
 See `README.md` for the full design and `progetto.md` for the project plan.
 
@@ -152,7 +152,10 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 - **Second seeds**: `train.py --seed s` changes network initialization, action and replay sampling, the map order
   (`map_order`) and the training buildings (`episode_seed` = episode number + 1,000,000 x s). Seed 0 must keep
   the original sequence, so the runs in `results/` stay reproducible. Name the runs `<run>_s<s>`; the seed is
-  stored in the checkpoint and checked on `--resume`.
+  stored in the checkpoint and checked on `--resume`. `analyze.py` keeps every main table on the first seed and
+  writes `seeds_*` tables and figures: seed k against seed k on the same episodes, plus the pooled difference
+  (per-episode difference averaged over seeds, Holm per family). Test-time variants of a seed are
+  `<run>_s<s>_zsem` etc.
 - **Step limit**: the policy has no notion of time, so a limit L can be applied after the fact
   (success only if solved in at most L steps): `analyze.py --budget L`. Checked against a real run
   with `--max-steps 32`; keep it that way (no time feature in the observation) or re-evaluate.

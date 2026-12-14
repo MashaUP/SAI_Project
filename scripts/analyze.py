@@ -10,6 +10,7 @@ in runs/. Run it from the repository root once the evaluations are done:
 Inputs
   results/<tag>_<setting>.csv   policy of runs/<tag> and the semantic baseline (scripts/eval_suite.py)
   results/<tag>_z<f>_<setting>.csv   the same policy with features zeroed at test time (zprior, zsem)
+  results/<tag>_s<k>_<setting>.csv   the same configuration trained with --seed k
   results/baselines.csv, comm_*.csv, no_claims.csv   baseline-only files
   runs/<tag>/tb/events.*        training logs; the files of a resumed run are merged
 
@@ -38,6 +39,13 @@ Semantics checks. Two test-time interventions on models trained with semantic fe
 features (files <tag>_zprior_*, <tag>_zsem_*, compared with <tag> on the same episodes) and shuffling
 the room labels (settings shuffled / n2_shuffled, compared with ideal / n2 for the same planner: the
 episodes are the same, only the room labels change).
+
+Second seeds. A run trained again with train.py --seed k is <tag>_s<k> (results/<tag>_s<k>_<setting>.csv,
+runs/<tag>_s<k>/tb). The main tables and figures stay those of the first seed (<tag>); the seeds_* tables and
+figures redo the paired comparisons for every seed and pool them: per episode, the difference is averaged over
+the seeds before the bootstrap and the permutation test (Holm per family, as above). That interval covers the
+test episodes only. Two seeds cannot estimate the training variance, so the per-seed columns show whether
+the trainings agree.
 The intervals are not adjusted for multiple comparisons, the p-values are. Wilcoxon signed-rank
 p-values are also written to data/paired.csv. Random draws use a fixed seed.
 """
@@ -93,13 +101,18 @@ TEST_VARIANTS = {'zprior': ('prior zeroed at test', '#ee7fac', '<'),
 ABLATIONS = ['e2a', 'e2b', 'e4']
 BASELINES = ['semantic', 'nearest']
 
-# How each run was trained, for the training table (edit if a run is redone elsewhere)
+# How each run was trained, for the training table (edit if a run is redone elsewhere). Workers: parallel
+# rollout processes; same episodes and updates, only the delay between learner and collected episodes changes.
 RUN_INFO = {
-    'e1': 'Colab T4, batch 256',
-    'e1_pc': 'RTX 5070 Laptop, batch 128',
-    'e2a': 'RTX 5070 Laptop, batch 128',
-    'e2b': 'RTX 5070 Laptop, batch 128',
-    'e4': 'RTX 5070 Laptop, batch 128',
+    'e1': 'Colab T4, batch 256, 2 workers',
+    'e1_pc': 'RTX 5070 Laptop, batch 128, 4 workers',
+    'e2a': 'RTX 5070 Laptop, batch 128, 4 workers',
+    'e2b': 'RTX 5070 Laptop, batch 128, 4 workers',
+    'e4': 'RTX 5070 Laptop, batch 128, 4 workers',
+    'e1_pc_s1': 'RTX 5070 Laptop, batch 128, 8 workers',
+    'e2a_s1': 'RTX 5070 Laptop, batch 128, 8 workers',
+    'e2b_s1': 'RTX 5070 Laptop, batch 128, 8 workers',
+    'e4_s1': 'RTX 5070 Laptop, batch 128, 8 workers',
 }
 
 SETTING_LABEL = {
@@ -125,14 +138,29 @@ def test_variant(name):
     return (m.group(1), m.group(2)) if m else None
 
 
+def seed_of(name):
+    """(run, training seed) of a run tag: e2a_s1 -> ('e2a', 1); the first seed has no suffix."""
+    m = re.fullmatch(r'(.+)_s(\d+)', name)
+    return (m.group(1), int(m.group(2))) if m else (name, 0)
+
+
+def known(name):
+    """A listed method, or another seed of one (labels and colors can be derived)."""
+    return name in METHODS or seed_of(name)[0] in METHODS
+
+
 def method(name):
     if name not in METHODS:
         tv = test_variant(name)
-        if tv and tv[0] in METHODS:
+        base, seed = seed_of(name)
+        if tv and known(tv[0]):
             what, color, marker = TEST_VARIANTS[tv[1]]
-            base = METHODS[tv[0]]
-            METHODS[name] = Method(f'{base.label}, {what}', f'{base.short}, {what}', color, marker,
-                                   f'{base.experiment}, test')
+            b = method(tv[0])
+            METHODS[name] = Method(f'{b.label}, {what}', f'{b.short}, {what}', color, marker, f'{b.experiment}, test')
+        elif seed and base in METHODS:
+            # another seed of a listed run: same color and marker, the seed tells them apart
+            b = METHODS[base]
+            METHODS[name] = Method(f'{b.label}, seed {seed}', f'{b.short}, seed {seed}', b.color, b.marker, b.experiment)
         else:
             color, marker = SPARE[len([m for m in METHODS if m not in METHODS_BUILTIN]) % len(SPARE)]
             METHODS[name] = Method(name, name, color, marker, name)
@@ -373,6 +401,21 @@ def paired(ep_a, ep_b):
     return out
 
 
+def paired_pooled(pairs):
+    """a - b per episode averaged over training seeds, pairs = [(episodes a, episodes b) per seed], on the maps
+    every seed has. Same bootstrap and permutation test as paired(); the interval covers the test episodes only."""
+    common = sorted(set.intersection(*[set(a) & set(b) for a, b in pairs]))
+    if len(common) < 2:
+        return None
+    out = {'n': len(common), 'seeds': len(pairs)}
+    for k in ('steps', 'spl', 'total_dist', 'success'):
+        d = np.mean([[a[m][k] - b[m][k] for m in common] for a, b in pairs], axis=0)
+        mean, lo, hi, p = mean_difference(d)
+        out[k] = {'mean': mean, 'lo': lo, 'hi': hi, 'p': p, 'p_wilcoxon': wilcoxon_p(d),
+                  'less': float(np.mean(d < 0)), 'equal': float(np.mean(d == 0)), 'more': float(np.mean(d > 0))}
+    return out
+
+
 def holm(pvalues):
     """Holm-Bonferroni adjusted p-values, same order as the input."""
     p = np.asarray(pvalues, dtype=float)
@@ -423,14 +466,18 @@ TEX_PREAMBLE = '\\usepackage{booktabs, graphicx, makecell, adjustbox}'
 def tex_cell(text):
     text = str(text).replace('\\', '\\textbackslash{}')
     text = text.replace('%', '\\%').replace('_', '\\_').replace('&', '\\&').replace('#', '\\#')
-    text = text.replace('±', '$\\pm$').replace('<0.001', '$<$0.001').replace('Δ', '$\\Delta$').replace('α', '$\\alpha$')
+    text = text.replace('±', '$\\pm$').replace('<0.001', '$<$0.001').replace('Δ', '$\\Delta$')
+    text = text.replace('α', '$\\alpha$').replace('≤', '$\\leq$')
     text = re.sub(r'(?<![\w$])([+-])(?=\d)', lambda m: '$' + m.group(1) + '$', text)  # signs of numbers
     return text
 
 
+INTERVAL = re.compile(r'(\S+) (\[.+\])')  # "value [low, high]": printed on two lines in LaTeX
+
+
 def tex_body_cell(text, align):
     """A value with an interval goes on two lines, the interval smaller, so wide tables fit the page."""
-    m = re.fullmatch(r'(\S+) (\[.+\])', str(text))
+    m = INTERVAL.fullmatch(str(text))
     if m:
         return f'\\makecell[{align}]{{{tex_cell(m.group(1))}\\\\\\scriptsize {tex_cell(m.group(2))}}}'
     return tex_cell(text)
@@ -443,7 +490,41 @@ def tex_header_cell(text, align):
     return f'\\makecell[{align}]{{' + '\\\\{}'.join(tex_cell(p) for p in parts) + '}'  # {}: "[" is not a \\\\ option
 
 
+def tex_chunks(blocks, max_lines):
+    """Split (title, rows) blocks into pieces of at most max_lines table lines (a row with an interval takes two):
+    a LaTeX float taller than the page is cut. A block stays whole when it fits in a piece of its own."""
+    height = lambda r: 2 if any(INTERVAL.fullmatch(str(c)) for c in r) else 1
+    chunks, current, used = [], [], 0
+    for title, rows in blocks:
+        rows = list(rows)
+        head = 1 if title else 0
+        if current and used + head + sum(map(height, rows)) > max_lines >= head + sum(map(height, rows)):
+            chunks.append(current)
+            current, used = [], 0
+        while rows:
+            take, n = 0, 0
+            while take < len(rows) and used + head + n + height(rows[take]) <= max_lines:
+                n += height(rows[take])
+                take += 1
+            if take == 0 and current:
+                chunks.append(current)
+                current, used = [], 0
+                continue
+            take, n = max(take, 1), max(n, height(rows[0]))
+            current.append((title, rows[:take]))
+            used += head + n
+            rows = rows[take:]
+            if rows:
+                chunks.append(current)
+                current, used = [], 0
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 class Tables:
+    MAX_TEX_LINES = 46  # table lines per LaTeX float at \footnotesize on A4; longer tables continue in a new float
+
     def __init__(self, out_dir):
         self.dir = os.path.join(out_dir, 'tables')
         os.makedirs(self.dir, exist_ok=True)
@@ -471,20 +552,24 @@ class Tables:
         number = re.compile(r'[<+-]?[\d.,]+%?( ± [\d.,]+)?( / [\d.,]+)*%?( \[.*\])?')
         is_text = lambda j: sum(not number.fullmatch(str(r[j])) for r in body if str(r[j]) not in ('', '-')) > len(body) / 2
         align = 'l' + ''.join('l' if is_text(j) else 'r' for j in range(1, len(header)))
-        tex = ['\\begin{table}[htbp]', '  \\centering', '  \\footnotesize', '  \\setlength{\\tabcolsep}{4pt}',
-               f'  \\caption{{{tex_cell(caption)}}}', f'  \\label{{tab:{name}}}',
-               '  \\begin{adjustbox}{max width=\\linewidth}', f'  \\begin{{tabular}}{{{align}}}', '    \\toprule',
-               '    ' + ' & '.join(tex_header_cell(h, a) for h, a in zip(header, align)) + ' \\\\', '    \\midrule']
-        for i, (title, block) in enumerate(blocks):
-            if title:
-                if i:
-                    tex.append('    \\midrule')
-                tex.append(f'    \\multicolumn{{{len(header)}}}{{l}}{{\\textit{{{tex_cell(title)}}}}} \\\\')
-            tex += ['    ' + ' & '.join(tex_body_cell(c, a) for c, a in zip(r, align)) + ' \\\\' for r in block]
-        tex += ['    \\bottomrule', '  \\end{tabular}', '  \\end{adjustbox}']
-        if note:
-            tex.append(f'  \\par\\smallskip\\parbox{{\\linewidth}}{{\\footnotesize {tex_cell(note)}}}')
-        tex.append('\\end{table}')
+        tex = []
+        chunks = tex_chunks(blocks, self.MAX_TEX_LINES)
+        for k, chunk in enumerate(chunks):
+            cap, label = (caption, name) if k == 0 else (f'{caption} (continued)', f'{name}-{k + 1}')
+            tex += ['\\begin{table}[htbp]', '  \\centering', '  \\footnotesize', '  \\setlength{\\tabcolsep}{4pt}',
+                    f'  \\caption{{{tex_cell(cap)}}}', f'  \\label{{tab:{label}}}',
+                    '  \\begin{adjustbox}{max width=\\linewidth}', f'  \\begin{{tabular}}{{{align}}}', '    \\toprule',
+                    '    ' + ' & '.join(tex_header_cell(h, a) for h, a in zip(header, align)) + ' \\\\', '    \\midrule']
+            for i, (title, block) in enumerate(chunk):
+                if title:
+                    if i:
+                        tex.append('    \\midrule')
+                    tex.append(f'    \\multicolumn{{{len(header)}}}{{l}}{{\\textit{{{tex_cell(title)}}}}} \\\\')
+                tex += ['    ' + ' & '.join(tex_body_cell(c, a) for c, a in zip(r, align)) + ' \\\\' for r in block]
+            tex += ['    \\bottomrule', '  \\end{tabular}', '  \\end{adjustbox}']
+            if note and k == len(chunks) - 1:
+                tex.append(f'  \\par\\smallskip\\parbox{{\\linewidth}}{{\\footnotesize {tex_cell(note)}}}')
+            tex.append('\\end{table}')
         with open(os.path.join(self.dir, name + '.tex'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(tex) + '\n')
         print(f'  table  {name}')
@@ -527,8 +612,9 @@ class Figures:
         self.entries = []
 
     def save(self, fig, name, caption):
-        for ext in ('pdf', 'png'):
-            fig.savefig(os.path.join(self.dir, f'{name}.{ext}'))
+        # no creation date in the PDF: an unchanged figure gives an unchanged file, so git shows only real changes
+        fig.savefig(os.path.join(self.dir, f'{name}.pdf'), metadata={'CreationDate': None})
+        fig.savefig(os.path.join(self.dir, f'{name}.png'))
         self.plt.close(fig)
         self.entries.append((name, caption))
         print(f'  figure {name}')
@@ -541,7 +627,9 @@ class Figures:
         figs = []
         for name, caption in self.entries:
             figs += ['\\begin{figure}[htbp]', '  \\centering',
-                     f'  \\includegraphics[width=\\linewidth]{{\\analysisdir figures/{name}.pdf}}',
+                     # a tall figure is scaled to fit the page together with its caption
+                     f'  \\includegraphics[width=\\linewidth,height=0.8\\textheight,keepaspectratio]'
+                     f'{{\\analysisdir figures/{name}.pdf}}',
                      f'  \\caption{{{tex_cell(caption)}}}', f'  \\label{{fig:{name}}}', '\\end{figure}', '']
         with open(os.path.join(out_dir, 'figures.tex'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(head + figs))
@@ -607,20 +695,31 @@ class Analysis:
         self.figs = Figures(self.out)
         self.paired_rows = []  # every paired test, for data/paired.csv
         self.cmp = {}
+        self.seed_cmp = {}
         all_policies = self.res.policies()
-        for t in sorted(all_policies, key=lambda t: test_variant(t) is not None):  # bases before variants
+        for t in sorted(all_policies, key=lambda t: (test_variant(t) is not None, seed_of(t)[1])):  # bases first
             method(t)
         # test-time variants (features zeroed at evaluation) are analysed apart from trained models
-        self.variants = [t for t in all_policies if test_variant(t)]
-        self.policies = [t for t in all_policies if t not in self.variants]
+        variants = [t for t in all_policies if test_variant(t)]
+        trained = [t for t in all_policies if t not in variants]
+        # other training seeds (<tag>_s<k>) too: every main table and figure is the first seed's
+        self.seed_tags = {}
+        for t in trained:
+            base, seed = seed_of(t)
+            self.seed_tags.setdefault(base, {})[seed] = t
+        self.policies = [t for t in trained if seed_of(t)[1] == 0]
+        self.variants = [v for v in variants if seed_of(test_variant(v)[0])[1] == 0]
         self.ref = args.reference or ('e1_pc' if self.res.has('e1_pc', 'ideal') else 'e1')
         self.ablations = [t for t in ABLATIONS if t in self.policies and t != self.ref]
-        others = [t for t in self.policies if t not in ABLATIONS and t not in ('e1', 'e1_pc')]
+        others = [t for t in self.policies if t not in ABLATIONS and t not in ('e1', 'e1_pc', self.ref)]
         self.ablations += others  # any new run is treated as a variant of the full model
         self.main = [t for t in [self.ref] + self.ablations if t in self.policies]
         self.full = [t for t in ('e1_pc', 'e1') if t in self.policies]
         if self.ref in self.full:
             self.full = [self.ref] + [t for t in self.full if t != self.ref]
+        # configurations trained with more than one seed, in the order of the main tables
+        self.multi_seed = [t for t in self.main if len(self.seed_tags.get(t, {})) > 1]
+        self.seed_list = sorted({s for t in self.multi_seed for s in self.seed_tags[t]})
 
     # -- paired comparisons --------------------------------------------------------------------
 
@@ -683,6 +782,93 @@ class Analysis:
                         'share_a_lower': c[k].get('less', ''), 'share_equal': c[k].get('equal', ''),
                         'share_a_higher': c[k].get('more', '')})
         self.cmp = fam
+
+    def seed_pairs(self, kind, name, setting):
+        """[(seed, episodes a, episodes b)] of one comparison, for every seed that has both sides. name: the
+        first-seed tag (for zeroed, its test variant). Seed k of a pair always meets seed k of the other run."""
+        base, what = test_variant(name) if kind == 'zeroed' else (name, None)
+        out = []
+        for seed, tag in sorted(self.seed_tags.get(base, {}).items()):
+            if kind == 'ablation':
+                ref = self.seed_tags.get(self.ref, {}).get(seed)
+                a, b = self.res.get(tag, setting), self.res.get(ref, setting) if ref else {}
+            elif kind == 'policy_vs_semantic':
+                a = self.res.get(tag, setting)
+                b = self.res.get('semantic', setting, prefer=self.res.source(tag, setting))
+            elif kind == 'shuffled':
+                shuffled = next(k for k, v in SHUFFLED.items() if v == setting)
+                a, b = self.res.get(tag, shuffled), self.res.get(tag, setting)
+            else:
+                a, b = self.res.get(f'{tag}_{what}', setting), self.res.get(tag, setting)
+            if a and b:
+                out.append((seed, a, b))
+        return out
+
+    def compute_seed_comparisons(self):
+        """The paired comparisons of the first seed, redone for every seed of the configurations trained more
+        than once, plus the pooled one (per-episode difference averaged over the seeds). Holm per family and
+        per view (seed k or pooled), like the first-seed families."""
+        multi = set(self.multi_seed)
+        keys = []
+        for setting in SETTINGS:
+            if self.ref in multi:
+                keys += [('ablation', n, setting) for n in self.ablations if n in multi]
+            keys += [('policy_vs_semantic', n, setting) for n in self.main if n in multi]
+        keys += [('shuffled', n, normal) for n in self.main if n in multi for normal in SHUFFLED.values()]
+        keys += [('zeroed', v, s) for v in self.variants if test_variant(v)[0] in multi for s in SETTINGS]
+        out = {}
+        for key in keys:
+            pairs = self.seed_pairs(*key)
+            if len(pairs) < 2:
+                continue
+            c = {seed: paired(a, b) for seed, a, b in pairs}
+            c['pooled'] = paired_pooled([(a, b) for _, a, b in pairs])
+            out[key] = {v: x for v, x in c.items() if x}
+        family = {'ablation': 'ablation', 'policy_vs_semantic': 'policy_vs_semantic', 'shuffled': 'semantics',
+                  'zeroed': 'semantics'}
+        views = self.seed_list + ['pooled']
+        for fam in ('ablation', 'policy_vs_semantic', 'semantics'):
+            for view in views:
+                ks = [k for k in out if family[k[0]] == fam and view in out[k]]
+                for metric in ('steps', 'spl', 'success'):
+                    for k, p in zip(ks, holm([out[k][view][metric]['p'] for k in ks]) if ks else []):
+                        out[k][view][metric]['p_holm'] = float(p)
+                if view == 0:
+                    continue  # the first seed's rows are already in data/paired.csv, Holm-corrected in its family
+                for kind, name, setting in ks:
+                    c = out[(kind, name, setting)][view]
+                    if kind == 'zeroed':
+                        a, b = name, test_variant(name)[0]
+                    else:
+                        a, b = {'ablation': (name, self.ref), 'policy_vs_semantic': (name, 'semantic'),
+                                'shuffled': (f'{name} (shuffled labels)', name)}[kind]
+                    for k in ('steps', 'spl', 'success'):
+                        self.paired_rows.append({
+                            'family': f'{fam} ({"seeds pooled" if view == "pooled" else f"seed {view}"})', 'a': a,
+                            'b': b, 'setting': setting, 'metric': k, 'n': c['n'], 'mean_diff': c[k]['mean'],
+                            'ci_low': c[k].get('lo', ''), 'ci_high': c[k].get('hi', ''), 'p': c[k]['p'],
+                            'p_holm': c[k]['p_holm'], 'p_wilcoxon': c[k].get('p_wilcoxon', ''),
+                            'share_a_lower': c[k].get('less', ''), 'share_equal': c[k].get('equal', ''),
+                            'share_a_higher': c[k].get('more', '')})
+        self.seed_cmp = out
+
+    def seed_key_comparisons(self):
+        """Headline comparisons for every seed and pooled, for summary.md."""
+        lines = []
+        what = {'ablation': lambda n: f'{METHODS[n].label} vs {lower_first(METHODS[self.ref].label)}',
+                'policy_vs_semantic': lambda n: f'{METHODS[n].label} vs semantic frontier',
+                'shuffled': lambda n: f'{METHODS[n].label}, shuffled room labels vs true labels',
+                'zeroed': lambda n: f'{METHODS[test_variant(n)[0]].label}, '
+                                    f'{TEST_VARIANTS[test_variant(n)[1]][0]} vs trained features'}
+        for (kind, name, setting), c in self.seed_cmp.items():
+            if setting not in ('ideal', 'n2', 'n8') or 'pooled' not in c:
+                continue
+            per_seed = ', '.join(f'seed {s} {signed(c[s]["steps"]["mean"], 1)}' for s in self.seed_list if s in c)
+            p = c['pooled']
+            lines.append(f'{what[kind](name)}, {SETTING_LABEL[setting]}: steps {per_seed}; pooled '
+                         f'{f_diff(p["steps"], 1)} (p {f_p(p["steps"]["p_holm"])}), SPL pooled {f_diff(p["spl"], 3)} '
+                         f'(p {f_p(p["spl"]["p_holm"])})')
+        return lines
 
     def key_comparisons(self):
         """One line per headline comparison, for summary.md."""
@@ -829,6 +1015,112 @@ class Analysis:
                               note='Share of the 100 test episodes solved within L decisions. The policy has no notion '
                                    'of time, so this equals an evaluation with --max-steps L (checked on 100 episodes). '
                                    'Every table and figure can be redone for one limit with analyze.py --budget L.')
+
+    # -- second seeds ---------------------------------------------------------------------------
+
+    def seed_cells(self, c, metric, d):
+        """Per-seed Δ with interval, then the pooled Δ with interval and Holm p."""
+        cells = [f_diff(c[s][metric], d) if s in c else '-' for s in self.seed_list]
+        p = c.get('pooled')
+        return cells + ([f_diff(p[metric], d), f_p(p[metric]['p_holm'])] if p else ['-', ''])
+
+    def seed_header(self, what):
+        return ([f'Δ steps {what}\nseed {s} [95% CI]' for s in self.seed_list]
+                + [f'Δ steps {what}\npooled [95% CI]', 'p', f'Δ SPL {what}\npooled [95% CI]', 'p'])
+
+    SEED_NOTE = ('Seed k of one configuration is compared with seed k of the other on the same episodes. Pooled: '
+                 'the per-episode difference averaged over the seeds, 95% bootstrap interval over the test episodes '
+                 'and sign-flip permutation p, Holm-corrected over the pooled comparisons of the same family. '
+                 'The interval does not include training variance (two seeds cannot estimate it): agreement between '
+                 'the per-seed columns is the check for that.')
+
+    def table_seeds_results(self):
+        if not self.multi_seed:
+            return
+        short = 32 if self.limit > 32 else None  # with --budget 32 or less the success column already is that
+        seeds = self.seed_list
+        header = (['Method'] + [f'Success\nseed {s}' for s in seeds]
+                  + ([f'Solved in ≤{short}\nsteps, seed {s}' for s in seeds] if short else [])
+                  + [f'SPL\nseed {s}' for s in seeds] + [f'Steps\nseed {s}' for s in seeds])
+        groups = []
+        for setting in ('ideal', 'n2', 'n8'):
+            rows = []
+            for base in self.multi_seed:
+                eps = [self.res.get(self.seed_tags[base][s], setting) if s in self.seed_tags[base] else {} for s in seeds]
+                if not any(eps):
+                    continue
+                ds = [describe(e) for e in eps]
+                solved = [np.mean([r['success'] > 0.5 and r['steps'] <= short for r in e.values()]) if e else None
+                          for e in eps] if short else []
+                rows.append([METHODS[base].label]
+                            + [f'{100 * d["success"][0]:.0f}%' if d else '-' for d in ds]
+                            + [f'{100 * v:.0f}%' if v is not None else '-' for v in solved]
+                            + [f'{d["spl"][0]:.3f}' if d else '-' for d in ds]
+                            + [f'{d["steps"][0]:.1f}' if d else '-' for d in ds])
+            if rows:
+                groups.append((SETTING_LABEL[setting], rows))
+        if groups:
+            self.tables.write('seeds_results', 'Second training seed: test results of every seed', header, None,
+                              groups=groups,
+                              note='Means over the 100 test maps. Seed 0 is the run of the main tables, seed 1 the same '
+                                   'configuration trained again with --seed 1 (other initialization, sampling and '
+                                   'training buildings).'
+                                   + (f' Solved in ≤{short} steps: success with a {short}-decision limit.' if short else ''))
+
+    def table_seeds_ablations(self):
+        comps = {k: c for k, c in self.seed_cmp.items() if k[0] == 'ablation'}
+        if not comps:
+            return
+        groups = []
+        for setting in SETTINGS:
+            rows = [[METHODS[n].label] + self.seed_cells(comps[('ablation', n, setting)], 'steps', 1)
+                    + self.seed_cells(comps[('ablation', n, setting)], 'spl', 3)[-2:]
+                    for n in self.ablations if ('ablation', n, setting) in comps]
+            if rows:
+                groups.append((SETTING_LABEL[setting], rows))
+        self.tables.write('seeds_ablations', 'Ablations against the full model, per training seed and pooled',
+                          ['Ablation'] + self.seed_header('vs full'), None, groups=groups,
+                          note='Δ = ablation - full model on the same episode (negative steps, positive SPL favour the '
+                               'ablation). ' + self.SEED_NOTE)
+
+    def table_seeds_policy_vs_semantic(self):
+        comps = {k: c for k, c in self.seed_cmp.items() if k[0] == 'policy_vs_semantic'}
+        if not comps:
+            return
+        groups = []
+        for n in self.multi_seed:
+            rows = [[SETTING_LABEL[s]] + self.seed_cells(comps[('policy_vs_semantic', n, s)], 'steps', 1)
+                    + self.seed_cells(comps[('policy_vs_semantic', n, s)], 'spl', 3)[-2:]
+                    for s in SETTINGS if ('policy_vs_semantic', n, s) in comps]
+            if rows:
+                groups.append((METHODS[n].label, rows))
+        self.tables.write('seeds_policy_vs_semantic', 'Learned policies against the semantic frontier, per training seed '
+                          'and pooled', ['Setting'] + self.seed_header('vs semantic'), None, groups=groups,
+                          note='Δ = policy - semantic frontier on the same episode (negative steps: the policy finds the '
+                               'target sooner). The baseline has no training seed: every seed meets the same baseline '
+                               'episodes. ' + self.SEED_NOTE)
+
+    def table_seeds_semantics(self):
+        comps = {k: c for k, c in self.seed_cmp.items() if k[0] in ('zeroed', 'shuffled')}
+        if not comps:
+            return
+        zeroed, shuffled = [], []
+        for (kind, name, setting), c in comps.items():
+            robots = str(SETTING_PARAMS[setting]['n_agents'])
+            if kind == 'zeroed':
+                base, what = test_variant(name)
+                label = [METHODS[base].label, TEST_VARIANTS[what][0].replace(' at test', ''), robots]
+            else:
+                label = [METHODS[name].label, 'room labels shuffled', robots]
+            (zeroed if kind == 'zeroed' else shuffled).append(
+                label + self.seed_cells(c, 'steps', 1) + self.seed_cells(c, 'spl', 3)[-2:])
+        groups = [(t, r) for t, r in (('Semantic features zeroed at test, same trained model', zeroed),
+                                      ('Room labels shuffled at test, same episodes', shuffled)) if r]
+        self.tables.write('seeds_semantics', 'Does the policy use the semantics? Test-time checks per training seed and '
+                          'pooled', ['Planner', 'Change at test time', 'Robots'] + self.seed_header('after - before'),
+                          None, groups=groups,
+                          note='Δ = after - before on the same episode (positive steps, negative SPL: the change hurts, '
+                               'so the policy was using that information). ' + self.SEED_NOTE)
 
     def table_team_size(self):
         names = [n for n in self.main + BASELINES if any(self.res.has(n, s) for s in TEAM_SETTINGS.values())]
@@ -987,6 +1279,75 @@ class Analysis:
                     'when the semantic features are zeroed (top) or the room labels are shuffled (bottom) at test time. '
                     'Right of zero in steps and left of zero in SPL mean that the change hurts, i.e. the planner was '
                     'using that information.', headers)
+
+    def seeds_forest(self, items, name, caption, headers, title_steps, title_spl):
+        """forest() with one interval per training seed on each row: filled marker seed 0, hollow the others."""
+        if not any(isinstance(i, tuple) for i in items):
+            return
+        from matplotlib.lines import Line2D
+        plt = self.figs.plt
+        labels = [i if isinstance(i, str) else i[0] for i in items]
+        offs = np.linspace(-0.17, 0.17, len(self.seed_list)) if len(self.seed_list) > 1 else [0.0]
+        fig, axes = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 0.3 * len(items) + 1.0), sharey=True)
+        for ax, key, title in zip(axes, ('steps', 'spl'), (title_steps, title_spl)):
+            zero_line(ax)
+            lim = 0.0
+            for y, it in enumerate(items):
+                if not isinstance(it, tuple):
+                    continue
+                _, m_name, c = it
+                for off, s in zip(offs, self.seed_list):
+                    if s in c:
+                        cs = c[s][key]
+                        # the white ring of a filled marker hides part of it: draw it a little larger
+                        interval_marks(ax, y + off, cs['mean'], cs['lo'], cs['hi'], METHODS[m_name], hollow=s > 0,
+                                       size=4.6 if s else 5.4)
+                        lim = max(lim, abs(cs['lo']), abs(cs['hi']))
+            ax.set_title(title)
+            ax.set_xlim(-1.08 * lim, 1.08 * lim)
+        row_axis(axes, labels, headers=headers)
+        handles = [Line2D([], [], color=INK_2, marker='o', ms=5, mfc=INK_2 if s == 0 else 'white', mec=INK_2,
+                          mew=1.0 if s == 0 else 1.4, lw=1.6, label=f'seed {s}') for s in self.seed_list]
+        fig.legend(handles=handles, loc='upper center', ncol=len(handles), bbox_to_anchor=(0.5, 1.03))
+        fig.tight_layout(w_pad=1.5)
+        self.figs.save(fig, name, caption)
+
+    def fig_seeds(self):
+        """Per-seed paired differences: ablations, policy vs semantic frontier, semantics checks."""
+        cmp = self.seed_cmp
+        main_settings = ('ideal', 'n2', 'n8', 'noise_nofusion', 'comm_noise')
+        items = []
+        for setting in main_settings:
+            block = [(METHODS[n].short, n, cmp[('ablation', n, setting)]) for n in self.ablations
+                     if ('ablation', n, setting) in cmp]
+            if block:
+                items += [SETTING_LABEL[setting]] + block
+        self.seeds_forest(items, 'seeds_ablation', 'Ablations against the full model for each training seed: seed k of '
+                          'the ablation against seed k of the full model on the same episodes, mean paired difference '
+                          'with 95% bootstrap interval. Left of zero in steps and right of zero in SPL favour the '
+                          'ablation. Five of the test settings; all of them are in the seeds_ablations table.',
+                          list(SETTING_LABEL.values()), 'Δ steps (ablation - full)', 'Δ SPL (ablation - full)')
+        items = []
+        for setting in ('ideal', 'n2', 'n8'):
+            block = [(METHODS[n].short, n, cmp[('policy_vs_semantic', n, setting)]) for n in self.multi_seed
+                     if ('policy_vs_semantic', n, setting) in cmp]
+            if block:
+                items += [SETTING_LABEL[setting]] + block
+        self.seeds_forest(items, 'seeds_policy_vs_semantic', 'Learned policies against the semantic frontier for each '
+                          'training seed, mean paired difference per episode with 95% bootstrap interval. Left of zero '
+                          'in steps and right of zero in SPL: the policy is better.', list(SETTING_LABEL.values()),
+                          'Δ steps (policy - semantic)', 'Δ SPL (policy - semantic)')
+        headers = ['Features zeroed at test', 'Room labels shuffled at test']
+        zeroed = [((f'{METHODS[test_variant(n)[0]].short}, {TEST_VARIANTS[test_variant(n)[1]][0].replace(" zeroed at test", "")}'
+                    f', {SETTING_PARAMS[s]["n_agents"]} robots'), test_variant(n)[0], c)
+                  for (k, n, s), c in cmp.items() if k == 'zeroed']
+        shuffled = [(f'{METHODS[n].short}, {SETTING_PARAMS[s]["n_agents"]} robots', n, c)
+                    for (k, n, s), c in cmp.items() if k == 'shuffled']
+        items = ([headers[0]] + zeroed if zeroed else []) + ([headers[1]] + shuffled if shuffled else [])
+        self.seeds_forest(items, 'seeds_semantics', 'Does the policy use the semantics? Test-time checks for each '
+                          'training seed, mean paired difference per episode (after - before) with 95% bootstrap '
+                          'interval. Right of zero in steps and left of zero in SPL: the change hurts, so the policy '
+                          'was using that information.', headers, 'Δ steps (after - before)', 'Δ SPL (after - before)')
 
     def fig_team_size(self):
         names = [n for n in self.main + BASELINES if sum(self.res.has(n, s) for s in TEAM_SETTINGS.values()) >= 2]
@@ -1193,7 +1554,8 @@ class Analysis:
                          'update_s': get('Speed/update_seconds', np.mean), 'gpu_gb': get('Speed/gpu_reserved_gb', np.max),
                          'final': {k: float(np.mean(window(f'Perf/{k}'))) for k in ('success', 'spl', 'steps')}}
         order = ['e1_pc', 'e2a', 'e2b', 'e4', 'e1']
-        return dict(sorted(runs.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else len(order)))
+        rank = lambda tag: (order.index(seed_of(tag)[0]) if seed_of(tag)[0] in order else len(order), seed_of(tag)[1])
+        return dict(sorted(runs.items(), key=lambda kv: rank(kv[0])))  # every seed right after its first seed
 
     @staticmethod
     def smooth(y, k=8):
@@ -1201,6 +1563,47 @@ class Analysis:
             return y
         c = np.convolve(y, np.ones(k) / k, mode='valid')
         return np.r_[np.cumsum(y[:k - 1]) / np.arange(1, k), c]  # trailing mean, defined from the first point
+
+    def steps_log_axis(self, ax):
+        plt = self.figs.plt
+        ax.set_yscale('log', base=2)
+        ticks = [8, 12, 16, 24, 32, 48, 64, 96, 128]
+        ax.yaxis.set_major_locator(plt.FixedLocator(ticks))
+        ax.yaxis.set_major_formatter(plt.FixedFormatter([str(t) for t in ticks]))
+        ax.yaxis.set_minor_locator(plt.NullLocator())
+
+    def fig_training_seeds(self, runs, caption_note):
+        """One panel per configuration trained more than once: steps per training episode of every seed."""
+        from matplotlib.lines import Line2D
+        bases = [b for b in self.multi_seed if sum(t in runs for t in self.seed_tags[b].values()) > 1]
+        if not bases:
+            return
+        plt = self.figs.plt
+        styles = ['-', (0, (3.5, 2)), ':', '-.']
+        ncols = 2
+        nrows = int(np.ceil(len(bases) / ncols))
+        fig, axes = plt.subplots(nrows, ncols, figsize=(TEXT_WIDTH, 2.0 * nrows + 0.35), sharex=True, sharey=True,
+                                 squeeze=False)
+        for ax, b in zip(axes.flat, bases):
+            for s, tag in sorted(self.seed_tags[b].items()):
+                if tag in runs and 'Perf/steps' in runs[tag]['curves']:
+                    x, y = runs[tag]['curves']['Perf/steps']
+                    ax.plot(x, self.smooth(y), color=METHODS[b].color, lw=1.5, ls=styles[s % len(styles)])
+            ax.set_title(METHODS[b].label)
+            self.steps_log_axis(ax)
+        for ax in axes.flat[len(bases):]:
+            ax.set_visible(False)
+        for ax in axes[-1]:
+            ax.set_xlabel('training episodes')
+            ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f'{v:,.0f}'))
+        for ax in axes[:, 0]:
+            ax.set_ylabel('steps per episode')
+        handles = [Line2D([], [], color=INK_2, lw=1.5, ls=styles[s % len(styles)], label=f'seed {s}')
+                   for s in self.seed_list]
+        fig.legend(handles=handles, loc='upper center', ncol=len(handles), bbox_to_anchor=(0.5, 1.03))
+        fig.tight_layout(h_pad=1.0, w_pad=1.5)
+        self.figs.save(fig, 'training_seeds', 'Training curves of every configuration for each training seed (steps '
+                       'per training episode, log scale). Seed 0 is the run of the main figures. ' + caption_note)
 
     def fig_training(self, runs, names, fname, caption, panels):
         names = [n for n in names if n in runs]
@@ -1221,11 +1624,7 @@ class Analysis:
                         markevery=list(marks))
             ax.set_title(title)
             if tag == 'Perf/steps':
-                ax.set_yscale('log', base=2)
-                ticks = [8, 12, 16, 24, 32, 48, 64, 96, 128]
-                ax.yaxis.set_major_locator(plt.FixedLocator(ticks))
-                ax.yaxis.set_major_formatter(plt.FixedFormatter([str(t) for t in ticks]))
-                ax.yaxis.set_minor_locator(plt.NullLocator())
+                self.steps_log_axis(ax)
         for ax in axes.flat[len(panels):]:
             ax.set_visible(False)
         for ax in axes[-1]:
@@ -1240,7 +1639,7 @@ class Analysis:
         panels = [('Perf/success', 'Success rate'), ('Perf/spl', 'SPL'), ('Perf/steps', 'Steps per episode (log scale)'),
                   ('Losses/Entropy', 'Policy entropy')]
         names = [self.ref] + [t for t in ABLATIONS if t != self.ref]
-        names += [t for t in runs if t not in names and t not in ('e1', 'e1_pc')]
+        names += [t for t in runs if t not in names and t not in ('e1', 'e1_pc') and seed_of(t)[1] == 0]
         smooth_note = ('Each point is the mean of 32 training episodes; lines are a trailing mean over 8 points '
                        '(about 256 episodes). Training episodes use random maps and sampled actions.')
         self.fig_training(runs, names, 'training_curves',
@@ -1249,6 +1648,7 @@ class Analysis:
             self.fig_training(runs, ['e1_pc', 'e1'], 'training_replicates',
                               'Two independent trainings of the full model: Colab T4 with batch 256 and RTX 5070 with '
                               'batch 128. ' + smooth_note, panels[1:3])
+        self.fig_training_seeds(runs, smooth_note)
 
     # -- outputs --------------------------------------------------------------------------------
 
@@ -1302,6 +1702,12 @@ class Analysis:
             lines += ['## Key paired comparisons', '', 'Mean difference per episode [95% bootstrap CI], Holm-corrected '
                       'permutation p.', '']
             lines += [f'- {k}' for k in key] + ['']
+        seed_key = self.seed_key_comparisons()
+        if seed_key:
+            lines += ['## Second training seed', '', 'Mean paired difference in steps for each seed, then the pooled '
+                      'difference (per-episode difference averaged over the seeds) [95% bootstrap CI over the test '
+                      'episodes], Holm-corrected permutation p. Ideal channel, 2, 4 and 8 robots.', '']
+            lines += [f'- {k}' for k in seed_key] + ['']
         lines += ['## Tables', ''] + self.tables.markdown
         lines += ['## Figures', '']
         for name, caption in self.figs.entries:
@@ -1312,6 +1718,12 @@ class Analysis:
     def run(self):
         os.makedirs(self.out, exist_ok=True)
         print(f'policies found: {", ".join(self.policies) or "none"}; reference full model: {self.ref}')
+        if self.multi_seed:
+            print('trained with more than one seed: ' + ', '.join(
+                f'{t} (seeds {", ".join(map(str, sorted(self.seed_tags[t])))})' for t in self.multi_seed))
+        lone = [tag for base, seeds in self.seed_tags.items() for s, tag in seeds.items() if s and base not in self.policies]
+        if lone:
+            print(f'WARNING other seeds without their first seed are ignored: {", ".join(lone)}')
         for name, setting, a, b, n, total in self.res.conflicts:
             print(f'WARNING {name}/{setting}: {n}/{total} episodes differ between {a}.csv and {b}.csv')
         sizes = {k: len(self.res.get(*k)) for k in self.res.data}
@@ -1326,6 +1738,7 @@ class Analysis:
         if self.args.budget:
             print(f'step limit {self.args.budget}: every episode is cut at {self.args.budget} decisions')
         self.compute_comparisons()
+        self.compute_seed_comparisons()
         self.table_overview()
         self.table_ablations()
         self.table_policy_vs_semantic()
@@ -1334,6 +1747,10 @@ class Analysis:
         self.table_team_size()
         self.table_robustness()
         self.table_baselines()
+        self.table_seeds_results()
+        self.table_seeds_ablations()
+        self.table_seeds_policy_vs_semantic()
+        self.table_seeds_semantics()
         runs = {} if self.args.budget else self.load_training()  # training logs do not depend on the limit
         self.table_training(runs)
         self.fig_overview()
@@ -1341,6 +1758,7 @@ class Analysis:
         self.fig_ablation_paired(('ideal', 'n2', 'n8', 'noise_nofusion', 'comm_noise'), 'ablation_paired_main',
                                  ' Five of the test settings; all of them are in the ablation_paired figure.')
         self.fig_semantics_check()
+        self.fig_seeds()
         self.fig_team_size()
         self.fig_robustness()
         self.fig_steps_ecdf()

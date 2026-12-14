@@ -242,20 +242,31 @@ platform (see [Reproducibility](#reproducibility)). The tables of this section c
 [`results/analysis/summary.md`](results/analysis/summary.md). Differences between two planners are
 paired per episode: mean difference with a 95% bootstrap interval and a sign-flip permutation p-value,
 Holm-corrected within each family of comparisons. All policies were trained with 4 robots, an ideal
-channel and noise-free semantics, so every other setting is zero-shot.
+channel and noise-free semantics, so every other setting is zero-shot. Every configuration trained on
+the RTX 5070 also has a second training seed (`<run>_s1`): the tables below show the first seed, and
+[Second training seed](#second-training-seed) checks which conclusions hold for both.
 
 ### Training runs
 
 | Run | Experiment | Hardware | Episodes | Hours | Success / SPL / steps, last 512 training episodes |
 |---|---|---|---|---|---|
-| `e1` | E1, full model | Colab T4, batch 256 | 4,004 | 9.8 | 1.00 / 0.591 / 12.2 |
-| `e1_pc` | E1, full model (replicate) | RTX 5070 Laptop, batch 128 | 4,000 | 4.8 (first session slowed by GPU memory) | 1.00 / 0.577 / 12.4 |
-| `e2a` | E2a, `--no-prior` | RTX 5070 Laptop, batch 128 | 4,000 | 2.4 | 1.00 / 0.584 / 12.3 |
-| `e2b` | E2b, `--no-prior --no-room` | RTX 5070 Laptop, batch 128 | 4,000 | 2.3 | 1.00 / 0.603 / 11.7 |
-| `e4` | E4, `--train-algo 0` (plain SAC critic) | RTX 5070 Laptop, batch 128 | 4,000 | 1.5 | 1.00 / 0.620 / 11.7 |
+| `e1` | E1, full model | Colab T4, batch 256, 2 workers | 4,004 | 9.8 | 1.00 / 0.591 / 12.2 |
+| `e1_pc` | E1, full model (replicate) | RTX 5070 Laptop, batch 128, 4 workers | 4,000 | 4.8 (first session slowed by GPU memory) | 1.00 / 0.577 / 12.4 |
+| `e2a` | E2a, `--no-prior` | RTX 5070 Laptop, batch 128, 4 workers | 4,000 | 2.4 | 1.00 / 0.584 / 12.3 |
+| `e2b` | E2b, `--no-prior --no-room` | RTX 5070 Laptop, batch 128, 4 workers | 4,000 | 2.3 | 1.00 / 0.603 / 11.7 |
+| `e4` | E4, `--train-algo 0` (plain SAC critic) | RTX 5070 Laptop, batch 128, 4 workers | 4,000 | 1.5 | 1.00 / 0.620 / 11.7 |
+| `e1_pc_s1` | E1, second seed (`--seed 1`) | RTX 5070 Laptop, batch 128, 8 workers | 4,000 | 2.3 | 1.00 / 0.587 / 12.5 |
+| `e2a_s1` | E2a, second seed | RTX 5070 Laptop, batch 128, 8 workers | 4,000 | 2.3 | 1.00 / 0.594 / 12.5 |
+| `e2b_s1` | E2b, second seed | RTX 5070 Laptop, batch 128, 8 workers | 4,000 | 2.3 | 1.00 / 0.575 / 12.9 |
+| `e4_s1` | E4, second seed | RTX 5070 Laptop, batch 128, 8 workers | 4,000 | 1.5 | 1.00 / 0.624 / 12.0 |
 
 `e1_pc` repeats E1 on the same machine and with the same batch size as the ablations, which are
-compared with it; the Colab run gives a second full-model training.
+compared with it; the Colab run gives a second full-model training. The `_s1` runs train every
+configuration again with `--seed 1`: other network initialization, action and replay sampling, and
+other training buildings. Workers are the parallel processes that play the training episodes: the
+second seeds used 8 instead of 4, with the same 4000 episodes and 4 updates per episode; only the
+delay between the learner and the collected episodes changes, and the training curves end at the
+same level ([`training_seeds.png`](results/analysis/figures/training_seeds.png)).
 
 ![training curves](results/analysis/figures/training_curves.png)
 
@@ -317,9 +328,11 @@ of them, with SPL, are in [`results/analysis/tables/ablations.md`](results/analy
   with 8 robots (+0.042, p = 0.020) and with noisy semantics (+0.077 and +0.088, p = 0.001 and
   0.005). It also trains faster (1.5 h against 2.3-2.4 h). In this setting the privileged and
   attentive critic of MARVEL brings no benefit.
-- **Caveat.** Each configuration has one training run. The tests above measure the variability
-  across test episodes, not across trainings, and the two full-model runs differ by up to 2 steps in
-  the degraded-channel settings. A second seed per configuration is the next step.
+- **Second seed.** The tests above measure the variability across test episodes, not across
+  trainings. With a second training of every configuration, the differences of E2a and E2b from the
+  full model in the training setting change sign, and the E2a effect with drops, delay and noise does
+  not come back; the E2b effect without fusion and the higher SPL of E4 do. See
+  [Second training seed](#second-training-seed).
 
 ### Does the policy use the semantics? (test-time checks)
 
@@ -354,7 +367,62 @@ figure [`semantics_check.png`](results/analysis/figures/semantics_check.png).
   clearly worse than E2b (8.0 more steps, p = 0.007), which is not misled because it has no labels.
   None of the effects of the full model is significant after correcting for the 18 comparisons.
 - The reliance differs between trainings: the Colab run of the full model and E4 are not clearly
-  hurt by wrong labels. The second training seeds will tell how much of this is run-to-run variance.
+  hurt by wrong labels. The second seed of the full model is hurt again, in the same direction (next
+  section).
+
+### Second training seed
+
+Every configuration trained on the RTX 5070 was trained again with `--seed 1` (other network
+initialization, sampling and training buildings) and evaluated in every setting. Seed k of one
+configuration is compared with seed k of the other on the same test episodes. The pooled difference
+averages the per-episode difference over the two seeds (95% bootstrap interval over the test
+episodes, Holm-corrected p within each family). Two seeds cannot measure the training variance by
+themselves, so the question is whether the two seeds agree. Paired difference in decision steps:
+
+| comparison | setting | seed 0 | seed 1 | pooled [95% CI], p |
+|---|---|---|---|---|
+| full model - semantic frontier | 4 robots | -3.4 | -2.7 | -3.1 [-4.6, -1.6], 0.002 |
+| full model - semantic frontier | 2 robots | 0.0 | -1.7 | -0.9 [-3.3, +1.7], 1.000 |
+| full model - semantic frontier | 8 robots | -4.7 | -4.7 | -4.7 [-6.3, -3.3], 0.002 |
+| full model - semantic frontier | noisy semantics, no fusion | -19.0 | -16.6 | -17.8 [-23.1, -13.0], 0.002 |
+| no prior (E2a) - full model | 4 robots | +0.7 | -1.7 | -0.5 [-1.6, +0.7], 1.000 |
+| no prior, no rooms (E2b) - full model | 4 robots | +0.5 | -1.9 | -0.7 [-1.8, +0.3], 1.000 |
+| plain SAC critic (E4) - full model | 4 robots | -0.2 | -1.0 | -0.6 [-1.8, +0.6], 1.000 |
+| no prior (E2a) - full model | drops + delay + noise | +3.0 | -0.4 | +1.3 [-0.1, +2.8], 1.000 |
+| no prior, no rooms (E2b) - full model | noisy semantics, no fusion | +8.8 | +6.0 | +7.4 [+4.0, +11.0], 0.001 |
+| full model, prior and rooms zeroed | 4 robots | +1.7 | +1.5 | +1.6 [+0.3, +3.0], 0.181 |
+| full model, prior and rooms zeroed | 2 robots | -0.2 | +4.3 | +2.1 [-0.6, +4.6], 1.000 |
+| full model, room labels shuffled | 4 robots | +1.5 | +1.4 | +1.5 [+0.1, +3.0], 0.377 |
+| full model, room labels shuffled | 2 robots | +4.8 | +2.9 | +3.9 [+0.9, +7.1], 0.172 |
+| no prior (E2a), room labels shuffled | 2 robots | +3.2 | -2.0 | +0.6 [-1.2, +2.4], 1.000 |
+
+Every setting, with intervals for each seed and SPL, is in `results/analysis/tables/seeds_*.md`;
+figures [`seeds_ablation.png`](results/analysis/figures/seeds_ablation.png),
+[`seeds_policy_vs_semantic.png`](results/analysis/figures/seeds_policy_vs_semantic.png) and
+[`seeds_semantics.png`](results/analysis/figures/seeds_semantics.png).
+
+![second seed, semantics checks](results/analysis/figures/seeds_semantics.png)
+
+- **The main result holds.** Both seeds of every configuration beat the semantic frontier in the
+  training setting and with 8 robots by similar margins, and all of them keep the large gain with
+  noisy semantics without fusion. With 2 robots neither seed of the full model gains clearly.
+- **Run-to-run variance is as large as the ablation effects.** In the training setting the second
+  seed of the full model is a little slower (15.3 against 14.7 steps) and the second seeds of the
+  ablations a little faster, so the effects of E2a and E2b change sign between the seeds. Pooled, no
+  ablation differs significantly from the full model in steps with 2, 4 or 8 robots: with perfect
+  perception the semantic features bring no measurable gain.
+- **What replicates.** Without fusion of noisy semantics the model without prior and room labels
+  (E2b) needs more steps than the full model in both seeds (+8.8 and +6.0, pooled +7.4, p = 0.001):
+  semantics help when object detections are unreliable. The plain SAC critic (E4) reaches a higher
+  SPL with the same number of steps in both seeds (pooled +0.062 with 4 robots and +0.053 with 8,
+  p = 0.001), so the privileged and attentive critic brings no benefit here.
+- **Semantics checks.** Both seeds of the full model get slower with shuffled room labels (+1.5 and
+  +1.4 steps with 4 robots, +4.8 and +2.9 with 2) and, with 4 robots, with the prior and the rooms
+  zeroed (+1.7 and +1.5). The direction is consistent but the effect is small: after correcting for
+  the 11 pooled checks only the SPL loss of the zeroed model with 2 robots is significant (-0.064,
+  p = 0.006; -0.087, p = 0.002 with a 32-decision limit). The full model uses the room labels a
+  little; the effect of shuffled labels on E2a with 2 robots does not replicate, and E4 is not hurt
+  by wrong labels in either seed.
 
 ### Tighter step limit
 
@@ -386,7 +454,10 @@ With a 32-decision limit (full model against the semantic frontier, success and 
 Part of the gain measured with 128 decisions came from a few episodes in which the baseline searches
 for a very long time: with a 32 limit the advantage in the training setting shrinks (-1.8 steps, not
 significant after correcting for 50 comparisons), while it stays clear with 8 robots and with noisy
-perception, where the success rate now shows it too (+11 and +18 points).
+perception, where the success rate now shows it too (+11 and +18 points). The second seed of the
+full model solves 88% of the episodes within 32 decisions (93% for the first seed, 87% for the
+baseline); pooled over both seeds the gain over the baseline is -1.5 steps [-2.5, -0.6] with 4 robots
+(p = 0.033) and -3.2 [-4.1, -2.3] with 8 (p = 0.002).
 
 ### Heuristic baselines
 
@@ -466,7 +537,7 @@ Phase 1 (ground truth, synchronized):
 - [x] train the policy on the GPU and compare with the baselines
 - [x] ablations: E2a `--no-prior`, E2b `--no-prior --no-room`, E4 `--train-algo 0` (about 4,000 episodes each, like E1)
 - [x] generalization to other team sizes (train with 4, test with 2 and 8)
-- [ ] a second training seed for every configuration (`--seed 1`), to separate real effects from run-to-run variance
+- [x] a second training seed for every configuration (`--seed 1`), to separate real effects from run-to-run variance
 - [x] test-time feature ablation: the full model evaluated with prior and room columns zeroed, without retraining
 - [x] shuffled room labels at test time, for every model and the semantic baseline
 - [x] success rate for tighter step limits (exact, from the same evaluations)
@@ -481,7 +552,8 @@ Phase 2 (optional):
 
 Questions worth answering in the report: does the learned policy split the team between promising
 rooms better than claims on frontiers do? How much of the gain comes from the prior versus the
-room labels (first answer: little with perfect perception, more when perception is noisy)? How does
+room labels (answer with two seeds: nothing measurable with perfect perception, more when
+perception is noisy and not fused)? How does
 performance degrade with the channel (the gain shrinks), and does training under a bad channel help?
 
 ## Reading list

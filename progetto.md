@@ -36,7 +36,7 @@ Links: [MARVEL paper](https://arxiv.org/pdf/2502.20217), [MARVEL code](https://g
 ## 2. What is already implemented
 
 Phase 1 is complete, E1 is trained twice and the ablations E2a, E2b and E4 are trained and evaluated
-in every setting (status of 11 December). Left: a second seed per configuration, the report and the
+in every setting, each with a second training seed (status of 14 December). Left: the report and the
 presentation.
 
 | Piece | Status | Where |
@@ -60,7 +60,7 @@ presentation.
 | Report tables and figures with paired statistics | done | `scripts/analyze.py`, `results/analysis/` |
 | Semantics checks at test time: features zeroed, room labels shuffled (supervisor, 14 Dec) | **done** | `results/*_shuffled*`, `results/e1_pc_z*`, `semantics_check` table |
 | Results with a tighter step limit (supervisor, 14 Dec) | **done**, exact from the same files | `results/analysis_budget32/`, `success_budget` table |
-| Second training seed per configuration (supervisor, 14 Dec) | to do (see Step 1) | |
+| Second training seed per configuration (supervisor, 14 Dec) | **done**, trained and evaluated in every setting | `results/*_s1_*`, `seeds_*` tables and figures |
 | Report, presentation | to do | |
 
 Results (100 test maps, x86-64 Linux reference platform; full tables and figures in `README.md`
@@ -78,8 +78,14 @@ with 95% bootstrap interval and Holm-corrected permutation p:
 - **Critic (E4).** The plain SAC critic needs as many steps as the full model, reaches a higher SPL
   in several settings (significant with 8 robots and with noisy semantics) and trains faster: the
   privileged and attentive critic brings no benefit here.
-- **Caveat.** One training per configuration. The two full-model trainings differ by up to 2 steps
-  with a degraded channel, so the ablation effects need a second seed before they are final.
+- **Second seed.** Every configuration trained again with `--seed 1`. The gain over the semantic
+  frontier replicates (full model -3.4 and -2.7 steps, pooled -3.1, p = 0.002; -4.7 with 8 robots in
+  both seeds). The small ablation effects in the training setting change sign between the seeds
+  (run-to-run variance of about 2 steps), so pooled no ablation differs from the full model with
+  perfect perception. What replicates: E2b without fusion (+8.8 and +6.0, pooled +7.4, p = 0.001) and
+  the higher SPL of E4 (+0.062 with 4 robots, p = 0.001). Both seeds of the full model get slower with
+  shuffled labels or zeroed features (1.5 to 4 steps), significant after correction only in SPL with
+  2 robots and the features zeroed (-0.064, p = 0.006). README section "Second training seed".
 - Baselines (`results/baselines.csv`): the semantic prior helps the hand-written planner (9.0 ± 1.6
   fewer steps with 2 robots, 2.1 ± 0.8 with 4); frontier claims help the nearest-frontier planner
   (4.0 ± 0.7 steps) but are not consistent for the semantic one.
@@ -88,7 +94,12 @@ with 95% bootstrap interval and Holm-corrected permutation p:
 
 ### Supervisor feedback (14 December)
 Valerio finds the first results sensible and the work at a good point. He suggests:
-1. **A second seed for every version, or at least the main ones.** To do on the RTX 5070 (Step 1).
+1. **A second seed for every version, or at least the main ones.** Done for all four configurations
+   trained on the RTX 5070 (`e1_pc_s1`, `e2a_s1`, `e2b_s1`, `e4_s1`), evaluated in every setting with
+   the semantics checks; `analyze.py` compares seed k with seed k and pools the two seeds. The main
+   conclusions hold, the small ablation effects with perfect perception do not (README section
+   "Second training seed"). The second seeds used 8 rollout workers instead of 4 (same episodes and
+   updates, same final training curves).
 2. **A tighter step limit**, because with success close to 100% for everyone only the number of
    steps counts. Done without new runs: the policy has no notion of time, so a limit L can be applied
    to the existing evaluations exactly (checked against a run with `--max-steps 32`). README section
@@ -102,10 +113,11 @@ Valerio finds the first results sensible and the work at a good point. He sugges
    uses the room labels a little, mostly with 2 robots; the effect differs between trainings.
 
 ### Step 1: next runs (status of 14 December)
-All five trainings (E1 on Colab, `e1_pc`, `e2a`, `e2b`, `e4` on the RTX 5070) are done and evaluated
-in all 8 settings. What is left, in order of priority:
+All nine trainings (E1 on Colab; `e1_pc`, `e2a`, `e2b`, `e4` and their second seeds `*_s1` on the
+RTX 5070) are done and evaluated in every setting. Items 1 and 2 are done; 3 and 4 are optional
+extensions if there is time before the report:
 
-1. **A second seed per configuration** (about 2.5 h each on the RTX 5070, 1.5 h for E4), to tell
+1. **A second seed per configuration** (done, about 2.3 h each on the RTX 5070, 1.5 h for E4), to tell
    real differences from run-to-run variance:
    `python train.py --run-name e1_pc_s1 --seed 1 --episodes 4000 --batch-size 128 --gpu-mem-fraction 0.85`,
    then the same with `--run-name e4_s1 --train-algo 0`, `e2b_s1 --no-prior --no-room`,
@@ -113,7 +125,7 @@ in all 8 settings. What is left, in order of priority:
    `--seed` also changes the order of the training maps and the buildings generated on them (before, a
    second seed saw the same 4000 training episodes as seed 0); seed 0 is unchanged, so the existing runs
    stay valid.
-2. **For each second seed**, the semantics checks too: `--only shuffled n2_shuffled` are part of the
+2. **For each second seed**, the semantics checks too (done): `--only shuffled n2_shuffled` are part of the
    suite, and for the full model `--tag e1_pc_s1_zsem --zero-features prior room --planners policy
    --only ideal n2 n8`.
 3. **A harder setting** where semantics should matter with perfect perception: train the full model
@@ -129,10 +141,10 @@ the report in `results/analysis/`; numbers in the report come only from there.
 ### Step 2: experiments (the core of the report)
 | ID | Question | How | Status |
 |---|---|---|---|
-| E1 | Does the learned policy beat the baselines? | `scripts/eval_suite.py --tag e1` on the 100 test maps | **done** (ep 4004, `results/e1_*`) |
-| E2 | What does the semantic information bring? | retrain with `--no-prior` (E2a), then `--no-prior --no-room` (E2b) | **done**, one seed (`results/e2a_*`, `results/e2b_*`) |
+| E1 | Does the learned policy beat the baselines? | `scripts/eval_suite.py --tag e1` on the 100 test maps | **done** (Colab run `results/e1_*`, RTX 5070 runs `e1_pc_*` and `e1_pc_s1_*`) |
+| E2 | What does the semantic information bring? | retrain with `--no-prior` (E2a), then `--no-prior --no-room` (E2b) | **done**, two seeds (`results/e2a_*`, `results/e2b_*`, `*_s1_*`) |
 | E3 | Does it generalize to other team sizes? | train with 4 robots, test with 2 and 8 (suite settings `n2`, `n8`) | **done** (zero-shot) |
-| E4 | What do the critic tricks bring? | retrain with `--train-algo 0` (plain SAC) vs 3 (privileged + attentive critic) | **done**, one seed (`results/e4_*`) |
+| E4 | What do the critic tricks bring? | retrain with `--train-algo 0` (plain SAC) vs 3 (privileged + attentive critic) | **done**, two seeds (`results/e4_*`, `results/e4_s1_*`) |
 | E5 | How much does communication matter? (optional, phase 2) | `--comm-drop`, `--comm-delay`, `--comm-range` at test time, then train with them | **zero-shot done** (retrain optional) |
 | E6 | Noisy semantics (optional, phase 2) | wrong room / object labels with some probability + fusion rule | **zero-shot done** (retrain optional) |
 
