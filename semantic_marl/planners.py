@@ -14,11 +14,15 @@ baselines double as a sanity check of the simulator.
   "semantic frontier" idea used by SemExp / L3MVN / ESC-like methods.
 * UtilityFrontierPlanner: the semantic frontier planner with the prior switched off (plain utility
   over path cost). The gap between the two is what the room/object prior is worth to the heuristic.
+* ExpectedSemanticFrontierPlanner: the semantic frontier planner where corridor and unknown frontier
+  cells are worth the prior expected in an unseen room instead of 0, so the robot leaves a room of the
+  wrong type for the unknown (looking for a toilet, it does not finish exploring the living room).
 """
 import numpy as np
 
 from config import NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, SENSOR_RANGE, VELOCITY, YAW_RATE
 from semantic_marl.motion import compute_allowable_heading
+from semantic_marl.semantics import relevance_with_unknown
 from semantic_marl.utils import coords_key
 
 CLAIM_RADIUS = SENSOR_RANGE  # meters, a frontier node this close to a teammate's goal is considered claimed
@@ -145,6 +149,15 @@ class UtilityFrontierPlanner(SemanticFrontierPlanner):
         return aux['utility'][cand] / (aux['dist'][cand] + self.dist_offset)
 
 
+class ExpectedSemanticFrontierPlanner(SemanticFrontierPlanner):
+    name = 'expected'
+
+    def act(self, agent, obs, aux):
+        nodes = [agent.nm.nodes[k] for k in aux['keys']]
+        aux = dict(aux, sem_utility=agent.semantic_utility(nodes, agent.remaining_targets, relevance=relevance_with_unknown))
+        return super().act(agent, obs, aux)
+
+
 def make_planner(name, policy_net=None, greedy=True, rng=None):
     if name == 'policy':
         assert policy_net is not None
@@ -155,4 +168,6 @@ def make_planner(name, policy_net=None, greedy=True, rng=None):
         return SemanticFrontierPlanner(rng)
     if name == 'utility':
         return UtilityFrontierPlanner(rng)
+    if name == 'expected':
+        return ExpectedSemanticFrontierPlanner(rng)
     raise ValueError(name)

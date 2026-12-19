@@ -267,9 +267,10 @@ class Agent:
                'guide_target': guide_target, 'current': cur}
         return obs, aux
 
-    def semantic_utility(self, nodes, targets, room_map=None):
+    def semantic_utility(self, nodes, targets, room_map=None, relevance=relevance_of_room_types):
         """Frontier cells observable from every node, each weighted by P(target | room type of that cell).
-        room_map renames the room types (index = known type); used only by scripts/diagnose_semantics.py."""
+        room_map renames the room types (index = known type); used only by scripts/diagnose_semantics.py.
+        relevance: the per-cell weight (planners.ExpectedSemanticFrontierPlanner passes relevance_with_unknown)."""
         sem_utility = np.zeros(len(nodes), dtype=np.float32)
         for i, nd in enumerate(nodes):
             if nd.utility > 0 and len(targets) > 0:
@@ -278,7 +279,7 @@ class Agent:
                 types = self.belief.room[fc[:, 1], fc[:, 0]].astype(int)
                 if room_map is not None:
                     types = np.where(types >= 0, room_map[types], types)
-                sem_utility[i] = relevance_of_room_types(types, targets).sum()
+                sem_utility[i] = relevance(types, targets).sum()
         return sem_utility
 
     def _goal_flags(self, coords, targets):

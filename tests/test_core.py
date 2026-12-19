@@ -22,7 +22,8 @@ from semantic_marl.model import PolicyNet, QNet  # noqa: E402
 from semantic_marl.planners import PolicyPlanner, make_planner  # noqa: E402
 from semantic_marl.privileged import build_privileged_observation  # noqa: E402
 from semantic_marl.rollout import Episode, alternative_node  # noqa: E402
-from semantic_marl.semantics import N_OBJECTS, OBJECT_ROOM_PRIOR, generate_semantics  # noqa: E402
+from semantic_marl.semantics import (N_OBJECTS, OBJECT_ROOM_PRIOR, OBJECTS, ROOM_INDEX, generate_semantics,  # noqa: E402
+                                     relevance_with_unknown)
 from semantic_marl.sensor import fov_raycast  # noqa: E402
 from semantic_marl.utils import coords_key  # noqa: E402
 from train import episode_seed, map_order, run_critic, sac_update  # noqa: E402
@@ -116,12 +117,23 @@ def test_privileged_observation_shares_node_order_with_policy(observed_episode):
     assert np.all(gt['node_inputs'][:n, -1] == 1) and np.all(gt['node_inputs'][n:, -1] == 0)
 
 
-@pytest.mark.parametrize('planner', ['nearest', 'semantic', 'utility'])
+@pytest.mark.parametrize('planner', ['nearest', 'semantic', 'utility', 'expected'])
 def test_baseline_episode_runs(planner):
     ep = Episode(TEST_MAP, make_planner(planner, rng=np.random.default_rng(0)), n_agents=3, seed=1, max_steps=20)
     metrics, _ = ep.run()
     assert metrics['steps'] <= 20
     assert metrics['belief_divergence'] == 0.0, 'ideal channel: every robot knows everything the team knows'
+
+
+def test_expected_relevance_ranks_unknown_between_right_and_wrong_rooms():
+    toilet = [OBJECTS.index('toilet')]
+    rooms = np.array([ROOM_INDEX['bathroom'], ROOM_INDEX['living_room'], ROOM_INDEX['corridor'], -1])
+    rel = relevance_with_unknown(rooms, toilet)
+    expected_unknown = np.delete(OBJECT_ROOM_PRIOR[:, toilet[0]], ROOM_INDEX['corridor']).mean()
+    np.testing.assert_allclose(rel, [OBJECT_ROOM_PRIOR[ROOM_INDEX['bathroom'], toilet[0]], 0, expected_unknown,
+                                     expected_unknown], rtol=1e-6)
+    assert rel[0] > rel[2] > rel[1]  # right room > unknown > wrong room
+    assert not relevance_with_unknown(rooms, []).any()
 
 
 def test_no_prior_reward_ignores_room_prior(monkeypatch):

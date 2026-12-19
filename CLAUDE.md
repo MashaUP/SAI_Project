@@ -64,7 +64,7 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 | `semantic_marl/node_manager.py` | per-robot exploration graph (MARVEL logic, dict-based, scipy Dijkstra) |
 | `semantic_marl/agent.py` | decentralized agent: messages, graph update, observation, action decoding. `COL` = feature layout |
 | `semantic_marl/privileged.py` | critic-only observation with ground truth |
-| `semantic_marl/planners.py` | `PolicyPlanner`, `NearestFrontierPlanner`, `SemanticFrontierPlanner`, `UtilityFrontierPlanner` (the semantic one without the prior) |
+| `semantic_marl/planners.py` | `PolicyPlanner`, `NearestFrontierPlanner`, `SemanticFrontierPlanner`, `UtilityFrontierPlanner` (the semantic one without the prior), `ExpectedSemanticFrontierPlanner` (`expected`: corridor and unknown frontier cells worth the prior expected in an unseen room, `relevance_with_unknown`) |
 | `semantic_marl/rollout.py` | `Episode`: the decision loop, rewards, metrics, training transitions |
 | `semantic_marl/buffer.py` | observation compression, dynamic-padding collate, replay buffer |
 | `semantic_marl/model.py` | MARVEL networks; attention via SDPA, same maths and parameters |

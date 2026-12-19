@@ -34,7 +34,7 @@ COLUMNS = ['planner', 'n_agents', 'fov', 'sensor_range', 'comm_drop', 'comm_dela
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument('--planners', nargs='+', default=['nearest', 'semantic'], choices=['policy', 'nearest', 'semantic', 'utility'])
+    p.add_argument('--planners', nargs='+', default=['nearest', 'semantic'], choices=['policy', 'nearest', 'semantic', 'utility', 'expected'])
     p.add_argument('--checkpoint', default=f'{C.MODEL_DIR}/checkpoint.pth')
     p.add_argument('--map-dir', default=C.TEST_MAP_DIR)
     p.add_argument('--n-maps', type=int, default=100)

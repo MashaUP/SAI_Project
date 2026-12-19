@@ -200,6 +200,20 @@ def relevance_of_room_types(room_types, targets):
     return out
 
 
+def relevance_with_unknown(room_types, targets):
+    """relevance_of_room_types, but a corridor or unknown cell is worth what an unseen room is expected to hold
+    (mean over the non-corridor room types): a frontier into the unknown beats one inside a room of the wrong
+    type, instead of being worth 0 like it."""
+    room_types = np.asarray(room_types)
+    out = relevance_of_room_types(room_types, targets)
+    if len(targets) == 0:
+        return out
+    table = OBJECT_ROOM_PRIOR[:, list(targets)].max(axis=1)
+    unknown = (room_types < 0) | (room_types == ROOM_INDEX['corridor'])
+    out[unknown] = np.delete(table, ROOM_INDEX['corridor']).mean()
+    return out
+
+
 def mean_relevance(targets):
     """Average over room types of relevance_of_room_types: a room-blind weight for novel area."""
     if len(targets) == 0:
