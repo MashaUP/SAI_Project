@@ -1,0 +1,20 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{How much the prior narrows the search (mean over the 100 test episodes)}
+  \label{tab:diag_prior}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lr}
+    \toprule
+    Quantity & Mean \\
+    \midrule
+    Instances of the target category & 3.5 \\
+    Rooms that hold one & 3.5 \\
+    Free area in those rooms & 16\% \\
+    Free area in rooms whose prior for the target is ≥ 0.5 & 15\% \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize Ground truth of the test buildings. Success needs any instance of the target category.}
+\end{table}

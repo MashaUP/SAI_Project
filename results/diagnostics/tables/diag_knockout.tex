@@ -1,0 +1,22 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Whole episodes with one input group zeroed, against the same policy with all inputs}
+  \label{tab:diag_knockout}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Input zeroed & \makecell[r]{$\Delta$ steps Full model (RTX 5070 run)\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ SPL\\{}[95\% CI]} & \makecell[r]{$\Delta$ steps Full model (RTX 5070 run), seed 1\\{}[95\% CI]} & p & \makecell[r]{$\Delta$ SPL\\{}[95\% CI]} \\
+    \midrule
+    guidepost & \makecell[r]{$+$3.0\\\scriptsize [$+$0.6, $+$5.9]} & 0.081 & \makecell[r]{$-$0.037\\\scriptsize [$-$0.066, $-$0.009]} & \makecell[r]{$+$3.3\\\scriptsize [$+$0.7, $+$6.8]} & 0.068 & \makecell[r]{$-$0.031\\\scriptsize [$-$0.057, $-$0.005]} \\
+    teammates & \makecell[r]{$+$0.7\\\scriptsize [$-$0.1, $+$1.5]} & 0.375 & \makecell[r]{$-$0.003\\\scriptsize [$-$0.027, $+$0.020]} & \makecell[r]{$-$0.1\\\scriptsize [$-$1.1, $+$0.9]} & 0.907 & \makecell[r]{$+$0.018\\\scriptsize [$-$0.010, $+$0.044]} \\
+    frontiers & \makecell[r]{$+$59.9\\\scriptsize [$+$49.1, $+$70.4]} & $<$0.001 & \makecell[r]{$-$0.309\\\scriptsize [$-$0.372, $-$0.246]} & \makecell[r]{$+$54.0\\\scriptsize [$+$43.9, $+$64.3]} & $<$0.001 & \makecell[r]{$-$0.278\\\scriptsize [$-$0.337, $-$0.216]} \\
+    visited & \makecell[r]{$+$0.2\\\scriptsize [$-$0.3, $+$0.7]} & 1.000 & \makecell[r]{$-$0.006\\\scriptsize [$-$0.018, $+$0.005]} & \makecell[r]{$+$0.4\\\scriptsize [0.0, $+$0.9]} & 0.334 & \makecell[r]{$-$0.006\\\scriptsize [$-$0.020, $+$0.006]} \\
+    prior & \makecell[r]{$-$0.2\\\scriptsize [$-$1.1, $+$0.5]} & 1.000 & \makecell[r]{$+$0.003\\\scriptsize [$-$0.020, $+$0.026]} & - &  & - \\
+    prior + rooms & \makecell[r]{$+$1.7\\\scriptsize [$+$0.3, $+$3.4]} & 0.098 & \makecell[r]{$-$0.038\\\scriptsize [$-$0.077, $+$0.001]} & \makecell[r]{$+$1.5\\\scriptsize [$-$0.5, $+$3.4]} & 0.334 & \makecell[r]{$-$0.044\\\scriptsize [$-$0.085, $-$0.002]} \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize 4 robots, ideal channel, paired over the 100 test episodes; p Holm-corrected within each training. Positive steps: the policy needs that input. Prior and prior + rooms: the evaluations with --zero-features in results/.}
+\end{table}
