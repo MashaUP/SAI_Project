@@ -125,7 +125,7 @@ Done at test time, no new training (`scripts/diagnose_semantics.py`, all tables 
 little"):
 1. **What the semantics can give in this environment, independent of the policy**: the semantic
    frontier against the same planner with the prior switched off (`utility`). No gain with 2, 4 or 8
-   robots, for no weighting of the prior, and at 5 m sensor range a strong prior even hurts. The old
+   robots, for no weighting of the prior, and at 5 m sensor range a strong prior even tends to hurt. The old
    reading "the prior helps the heuristic" was wrong: its gain over the nearest frontier comes from
    ranking frontiers by utility.
 2. **Why**: room types depend only on room size, with no spatial layout, so a label says nothing about

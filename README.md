@@ -480,8 +480,9 @@ nothing from it, and the reward gives the policy no reason to care.
    and 8 robots (semantic - utility: +0.5 [-1.2, +2.1], +0.6 [-0.4, +1.8] and +0.5 [-0.7, +1.6]
    steps). No weighting of the prior helps: with every frontier cell counting P(target | room type) + w,
    w from 0.1 to 3 gives between -0.3 and +0.6 steps, none significant. With a 5 m sensor range, where
-   rooms are seen only in part and the label arrives earlier, a strong prior even hurts (+2.3 [+0.6,
-   +4.0] steps with the default weight, +1.6 [+0.5, +2.7] with w = 0.3).
+   rooms are seen only in part and the label arrives earlier, a strong prior even tends to hurt (+2.3
+   [+0.6, +4.0] steps with the default weight, +1.6 [+0.5, +2.7] with w = 0.3; p = 0.06 and 0.05
+   after correction).
 2. **The semantics act only at the end of a search.** Room types are drawn from the room size alone
    (`assign_room_types`), with no rule on which room is next to which, so a label says nothing about
    the rooms not seen yet: the prior can only point inside a room already in view. The full model
