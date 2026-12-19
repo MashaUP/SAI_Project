@@ -12,6 +12,8 @@ baselines double as a sanity check of the simulator.
 * SemanticFrontierPlanner: same structure, but frontier nodes are ranked by semantic utility
   (frontiers weighted by P(target | room type)) divided by path cost. It is a simple version of the
   "semantic frontier" idea used by SemExp / L3MVN / ESC-like methods.
+* UtilityFrontierPlanner: the semantic frontier planner with the prior switched off (plain utility
+  over path cost). The gap between the two is what the room/object prior is worth to the heuristic.
 """
 import numpy as np
 
@@ -134,6 +136,15 @@ class SemanticFrontierPlanner(_FrontierPlanner):
         return gain / (aux['dist'][cand] + self.dist_offset)
 
 
+class UtilityFrontierPlanner(SemanticFrontierPlanner):
+    name = 'utility'
+
+    def score(self, aux, cand):
+        # without the prior only the utility term of SemanticFrontierPlanner.score is left (its weight does not
+        # change the ranking)
+        return aux['utility'][cand] / (aux['dist'][cand] + self.dist_offset)
+
+
 def make_planner(name, policy_net=None, greedy=True, rng=None):
     if name == 'policy':
         assert policy_net is not None
@@ -142,4 +153,6 @@ def make_planner(name, policy_net=None, greedy=True, rng=None):
         return NearestFrontierPlanner(rng)
     if name == 'semantic':
         return SemanticFrontierPlanner(rng)
+    if name == 'utility':
+        return UtilityFrontierPlanner(rng)
     raise ValueError(name)

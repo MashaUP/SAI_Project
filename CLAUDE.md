@@ -17,7 +17,7 @@ Phase 2 (E5/E6): degraded channel (`COMM_RANGE`, `COMM_DROP_PROB`, `COMM_DELAY`)
 observations (`ROOM_NOISE_PROB`, `OBJ_FN_PROB`, `OBJ_FP_PROB`, `SEMANTIC_FUSION` per-class majority
 count fusion in `LocalBelief.fuse`) are implemented and off by default (`0.0`).
 
-Progress (14 December): E1 trained to 4,004 episodes on Colab T4 (`runs/e1/`) and again on the RTX 5070 (`runs/e1_pc/`, batch 128, the reference for the ablations); ablations E2a (`--no-prior`), E2b (`--no-prior --no-room`) and E4 (`--train-algo 0`) trained on the RTX 5070. The four RTX 5070 configurations also have a second training seed (`--seed 1`, run names `<run>_s1`, 8 rollout workers instead of 4). Every run is evaluated in all suite settings (`results/<run>_*.csv`, `results/<run>_suite.md`) on platforms that reproduce the x86-64 Linux reference (see Reproducibility), including the supervisor's semantics checks (shuffled room labels; features zeroed at test, tags `e1_pc_zprior` / `e1_pc_zsem` / `e1_pc_s1_zsem`); `results/analysis/` holds the report tables and figures (main tables on the first seed, `seeds_*` tables and figures per seed and pooled) and `results/analysis_budget32/` the same with a 32-decision limit. Remaining: report, presentation.
+Progress (18 December): E1 trained to 4,004 episodes on Colab T4 (`runs/e1/`) and again on the RTX 5070 (`runs/e1_pc/`, batch 128, the reference for the ablations); ablations E2a (`--no-prior`), E2b (`--no-prior --no-room`) and E4 (`--train-algo 0`) trained on the RTX 5070. The four RTX 5070 configurations also have a second training seed (`--seed 1`, run names `<run>_s1`, 8 rollout workers instead of 4). Every run is evaluated in all suite settings (`results/<run>_*.csv`, `results/<run>_suite.md`) on platforms that reproduce the x86-64 Linux reference (see Reproducibility), including the supervisor's semantics checks (shuffled room labels; features zeroed at test, tags `e1_pc_zprior` / `e1_pc_zsem` / `e1_pc_s1_zsem`); `results/analysis/` holds the report tables and figures (main tables on the first seed, `seeds_*` tables and figures per seed and pooled) and `results/analysis_budget32/` the same with a 32-decision limit. On 18 December the supervisor asked why the policy uses the semantics so little: `scripts/diagnose_semantics.py` answers it at test time (what the prior is worth to a hand-made planner, when the target's room is seen, the reward split, which inputs drive each decision, whole episodes with one input group zeroed), report in `results/diagnostics/report.md` and README section "Why the policy uses the semantics so little". Remaining: report, presentation.
 
 See `README.md` for the full design and `progetto.md` for the project plan.
 
@@ -41,6 +41,12 @@ python scripts/analyze.py --budget 32          # same analysis with a 32-decisio
 # semantics checks (test time only): shuffled room labels are suite settings (shuffled, n2_shuffled);
 # features zeroed on the full model go to a new tag
 python scripts/eval_suite.py --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc_zsem --zero-features prior room --planners policy --only ideal n2 n8
+# why the semantics count so little (test time, files in results/diagnostics/, then `report`)
+python scripts/diagnose_semantics.py timing --planners semantic utility nearest semantic@1   # what the prior is worth to a heuristic
+python scripts/diagnose_semantics.py timing --planners policy --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc
+python scripts/diagnose_semantics.py inputs --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc     # which inputs drive each decision
+python scripts/diagnose_semantics.py knockout --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc --groups frontiers guidepost
+python scripts/diagnose_semantics.py report
 tensorboard --logdir runs
 python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 ```
@@ -58,7 +64,7 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 | `semantic_marl/node_manager.py` | per-robot exploration graph (MARVEL logic, dict-based, scipy Dijkstra) |
 | `semantic_marl/agent.py` | decentralized agent: messages, graph update, observation, action decoding. `COL` = feature layout |
 | `semantic_marl/privileged.py` | critic-only observation with ground truth |
-| `semantic_marl/planners.py` | `PolicyPlanner`, `NearestFrontierPlanner`, `SemanticFrontierPlanner` |
+| `semantic_marl/planners.py` | `PolicyPlanner`, `NearestFrontierPlanner`, `SemanticFrontierPlanner`, `UtilityFrontierPlanner` (the semantic one without the prior) |
 | `semantic_marl/rollout.py` | `Episode`: the decision loop, rewards, metrics, training transitions |
 | `semantic_marl/buffer.py` | observation compression, dynamic-padding collate, replay buffer |
 | `semantic_marl/model.py` | MARVEL networks; attention via SDPA, same maths and parameters |
@@ -66,6 +72,7 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 | `scripts/eval_suite.py` | every report setting for one checkpoint, paired table `results/<tag>_suite.md` |
 | `scripts/check_platform.py` | checks that this machine gives the same episodes as `results/` |
 | `scripts/analyze.py` | every report table (Markdown + LaTeX) and figure (PDF + PNG) from `results/*.csv` and `runs/*/tb`, paired statistics |
+| `scripts/diagnose_semantics.py` | test-time diagnostics of the use of semantics (timing, input permutation, knockouts), report in `results/diagnostics/` |
 
 ## Invariants: do not break these
 
@@ -149,6 +156,13 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
   prior room` zeroes feature columns of a model trained with them (`check_feature_flags(..., zeroed)`
   accepts exactly that difference); use a new tag `<tag>_zprior` / `<tag>_zsem`, which `analyze.py`
   compares with `<tag>` on the same episodes.
+- **Which inputs does the policy use?** `scripts/diagnose_semantics.py inputs` runs the greedy policy (same
+  episodes as `evaluate.py`) and, at every decision, shuffles one input group across the nodes (`GROUPS`), renames
+  the room types (corridors kept) or swaps the target, and records whether the chosen node changes; `knockout`
+  zeroes a group for whole episodes. A new input group goes in `GROUPS` (columns of `COL` and/or per-node
+  observation arrays). Test-time variants never change the observation the policy acts on in `inputs`, only the
+  copies it is probed with. The `utility` planner is the semantic frontier planner with the prior switched off:
+  compare a semantic heuristic with it, not with the nearest frontier, to measure what the prior is worth.
 - **Second seeds**: `train.py --seed s` changes network initialization, action and replay sampling, the map order
   (`map_order`) and the training buildings (`episode_seed` = episode number + 1,000,000 x s). Seed 0 must keep
   the original sequence, so the runs in `results/` stay reproducible. Name the runs `<run>_s<s>`; the seed is

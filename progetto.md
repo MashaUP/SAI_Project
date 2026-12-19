@@ -86,9 +86,10 @@ with 95% bootstrap interval and Holm-corrected permutation p:
   the higher SPL of E4 (+0.062 with 4 robots, p = 0.001). Both seeds of the full model get slower with
   shuffled labels or zeroed features (1.5 to 4 steps), significant after correction only in SPL with
   2 robots and the features zeroed (-0.064, p = 0.006). README section "Second training seed".
-- Baselines (`results/baselines.csv`): the semantic prior helps the hand-written planner (9.0 ± 1.6
-  fewer steps with 2 robots, 2.1 ± 0.8 with 4); frontier claims help the nearest-frontier planner
-  (4.0 ± 0.7 steps) but are not consistent for the semantic one.
+- Baselines (`results/baselines.csv`): the semantic frontier beats the nearest frontier (9.0 ± 1.6
+  fewer steps with 2 robots, 2.1 ± 0.8 with 4), but not thanks to the prior: the same planner with the
+  prior switched off (`utility`, 18 December) is as fast. Frontier claims help the nearest-frontier
+  planner (4.0 ± 0.7 steps) but are not consistent for the semantic one.
 
 ## 3. Plan
 
@@ -112,6 +113,32 @@ Valerio finds the first results sensible and the work at a good point. He sugges
    becomes another one), which keeps the episodes identical. The full model ignores the prior and
    uses the room labels a little, mostly with 2 robots; the effect differs between trainings.
 
+### Supervisor feedback (18 December)
+Valerio finds the results good, but the policy clearly uses the semantic part little. Without adding
+complications to the project, we should understand why it ignores or underweights the semantics: at
+the exam we must be able to justify our choices and results, even unexpected ones. The way to do it is
+the ablation part, switching the components of the system on and off to see which ones count, and
+intervening in that direction if needed.
+
+Done at test time, no new training (`scripts/diagnose_semantics.py`, all tables in
+`results/diagnostics/report.md`, summary in the README section "Why the policy uses the semantics so
+little"):
+1. **What the semantics can give in this environment, independent of the policy**: the semantic
+   frontier against the same planner with the prior switched off (`utility`). No gain with 2, 4 or 8
+   robots, for no weighting of the prior, and at 5 m sensor range a strong prior even tends to hurt. The old
+   reading "the prior helps the heuristic" was wrong: its gain over the nearest frontier comes from
+   ranking frontiers by utility.
+2. **Why**: room types depend only on room size, with no spatial layout, so a label says nothing about
+   unseen rooms; a room holding the target is first seen late (10.8 of 14.7 decisions for the full
+   model) and the target 2 decisions after it (median).
+3. **Reward**: the semantic terms are small and, along the paths driven, equal to the plain area reward.
+4. **Policy**: frontier information drives the decisions; the room and target identities change about
+   one decision in five during the search, the explicit prior features almost none; those choices
+   barely change the outcome. Whole episodes with one input group zeroed show which components count.
+5. **Intervention**: none of the cheap ones would help (shorter sensor range, more semantic reward, 2
+   robots: point 1 rules them out). What would make semantics matter is a building generator with a
+   spatial layout of room types, which changes the task: proposed as future work.
+
 ### Step 1: next runs (status of 14 December)
 All nine trainings (E1 on Colab; `e1_pc`, `e2a`, `e2b`, `e4` and their second seeds `*_s1` on the
 RTX 5070) are done and evaluated in every setting. Items 1 and 2 are done; 3 and 4 are optional
@@ -128,9 +155,9 @@ extensions if there is time before the report:
 2. **For each second seed**, the semantics checks too (done): `--only shuffled n2_shuffled` are part of the
    suite, and for the full model `--tag e1_pc_s1_zsem --zero-features prior room --planners policy
    --only ideal n2 n8`.
-3. **A harder setting** where semantics should matter with perfect perception: train the full model
-   and the no-prior one with 2 robots (where the semantic baseline beats the nearest one by 9 steps)
-   or with a narrower FoV.
+3. **A harder setting** where semantics should matter with perfect perception. Not 2 robots or a
+   shorter sensor range: the diagnostics of 18 December show that the prior does not help a hand-made
+   planner there either. It needs buildings whose room types follow a spatial layout (future work).
 4. **Training under a degraded channel** (phase 2): does the policy learn to coordinate with lost and
    delayed messages?
 

@@ -116,7 +116,7 @@ def test_privileged_observation_shares_node_order_with_policy(observed_episode):
     assert np.all(gt['node_inputs'][:n, -1] == 1) and np.all(gt['node_inputs'][n:, -1] == 0)
 
 
-@pytest.mark.parametrize('planner', ['nearest', 'semantic'])
+@pytest.mark.parametrize('planner', ['nearest', 'semantic', 'utility'])
 def test_baseline_episode_runs(planner):
     ep = Episode(TEST_MAP, make_planner(planner, rng=np.random.default_rng(0)), n_agents=3, seed=1, max_steps=20)
     metrics, _ = ep.run()
@@ -275,11 +275,12 @@ def test_room_label_shuffle_changes_only_the_room_labels():
     assert sorted(shuffled.room_map) == list(range(len(shuffled.room_map)))
 
 
-def test_room_label_shuffle_does_not_change_a_planner_without_semantics():
-    # the nearest-frontier baseline never reads room labels, so its episode must be identical
+@pytest.mark.parametrize('planner', ['nearest', 'utility'])
+def test_room_label_shuffle_does_not_change_a_planner_without_semantics(planner):
+    # the nearest and utility frontier baselines never read room labels, so their episodes must be identical
     runs = []
     for shuffle in (False, True):
-        ep = Episode(TEST_MAP, make_planner('nearest', rng=np.random.default_rng(0)), n_agents=2, seed=3, max_steps=6,
+        ep = Episode(TEST_MAP, make_planner(planner, rng=np.random.default_rng(0)), n_agents=2, seed=3, max_steps=6,
                      room_shuffle=shuffle)
         metrics, _ = ep.run()
         runs.append((metrics['steps'], metrics['success'], metrics['total_dist'], ep.true_locations()))
@@ -308,3 +309,41 @@ def test_training_seed_changes_the_environment_sequence():
     assert sorted(order) == list(range(4000))
     assert (order != np.arange(4000)).mean() > 0.99
     assert episode_seed(1, 1) > episode_seed(0, 100_000)
+
+
+def test_diagnostic_knockouts_change_only_the_chosen_inputs(observed_episode):
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    import diagnose_semantics as D
+    from semantic_marl.semantics import ROOM_INDEX, relevance_of_room_types
+    ep, obs_aux = observed_episode
+    agent, (obs, aux) = ep.agents[0], obs_aux[0]
+    cur = aux['current']
+    rng = np.random.default_rng(0)
+    prior = D.column_index(['sem_utility', 'relevance'])
+    rest = np.setdiff1d(np.arange(obs['node_inputs'].shape[1]), prior)
+    zeroed = D.knock(obs, ['prior'], 'zero', rng, cur)
+    assert np.all(zeroed['node_inputs'][:, prior] == 0)
+    assert np.array_equal(zeroed['node_inputs'][:, rest], obs['node_inputs'][:, rest])
+    shuffled = D.knock(obs, ['frontiers'], 'shuffle', rng, cur)
+    for col in D.column_index(['utility', 'best_angle']):  # values move between nodes, the robot's own node stays
+        assert np.allclose(np.sort(shuffled['node_inputs'][:, col]), np.sort(obs['node_inputs'][:, col]))
+        assert shuffled['node_inputs'][cur, col] == obs['node_inputs'][cur, col]
+    assert np.array_equal(shuffled['frontier_distribution'][cur], obs['frontier_distribution'][cur])
+    occ = D.knock(obs, ['teammates'], 'zero', rng, cur)['node_inputs'][:, COL['occupancy']]
+    assert occ.max() == 0 and occ[cur] == -1, 'teammates disappear, the robot itself stays marked'
+    swapped = D.swap_target(agent, obs, aux, rng)
+    other = int(np.argmax(swapped['node_inputs'][0, COL['targets']]))
+    assert other not in agent.remaining_targets
+    assert np.allclose(swapped['node_inputs'][:, COL['relevance']], relevance_of_room_types(aux['room'], [other]))
+    assert obs['node_inputs'][0, COL['targets'].start + agent.remaining_targets[0]] == 1, 'the original is untouched'
+    renamed = D.relabel_rooms(agent, obs, aux, rng)['node_inputs']
+    rooms, new_rooms = obs['node_inputs'][:, COL['room']], renamed[:, COL['room']]
+    known = rooms.sum(axis=1) > 0
+    old_t, new_t = rooms[known].argmax(axis=1), new_rooms[known].argmax(axis=1)
+    corridor = ROOM_INDEX['corridor']
+    assert np.all((new_t == corridor) == (old_t == corridor)), 'corridors stay corridors'
+    assert np.all(new_t[old_t != corridor] != old_t[old_t != corridor]), 'every other room type is renamed'
+    assert len({(a, b) for a, b in zip(old_t, new_t)}) == len(set(old_t)), 'one consistent renaming per decision'
+    assert np.allclose(renamed[known, COL['relevance']], relevance_of_room_types(new_t, agent.remaining_targets))
+    assert np.array_equal(renamed[:, rest[~np.isin(rest, D.column_index(['room']))]],
+                          obs['node_inputs'][:, rest[~np.isin(rest, D.column_index(['room']))]])

@@ -1,0 +1,21 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{The semantic frontier planner with a weaker prior, at two sensor ranges (4 robots)}
+  \label{tab:diag_weights}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    \makecell[l]{Weight w of the plain\\{}frontier count} & \makecell[r]{Steps\\{}10 m} & \makecell[r]{$\Delta$ steps - utility\\{}10 m [95\% CI]} & p & \makecell[r]{Steps\\{}5 m} & \makecell[r]{$\Delta$ steps - utility\\{}5 m [95\% CI]} & p \\
+    \midrule
+    utility only (w → ∞) & 17.5 & - &  & 27.0 & - &  \\
+    3 & 17.2 & \makecell[r]{$-$0.3\\\scriptsize [$-$0.9, $+$0.3]} & 1.000 & 27.3 & \makecell[r]{$+$0.3\\\scriptsize [$-$0.1, $+$0.8]} & 1.000 \\
+    1 & 17.4 & \makecell[r]{$-$0.1\\\scriptsize [$-$0.8, $+$0.8]} & 1.000 & 27.4 & \makecell[r]{$+$0.4\\\scriptsize [$-$0.3, $+$1.2]} & 1.000 \\
+    0.3 & 17.2 & \makecell[r]{$-$0.3\\\scriptsize [$-$1.1, $+$0.5]} & 1.000 & 28.6 & \makecell[r]{$+$1.6\\\scriptsize [$+$0.5, $+$2.7]} & 0.050 \\
+    0.1 (default) & 18.1 & \makecell[r]{$+$0.6\\\scriptsize [$-$0.4, $+$1.8]} & 1.000 & 29.3 & \makecell[r]{$+$2.3\\\scriptsize [$+$0.6, $+$4.0]} & 0.060 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize Score of a frontier node: (semantic utility + w x utility) / (path cost + offset), so every frontier cell counts P(target | room type) + w. w = 0.1 is the baseline used everywhere else; a larger w weakens the prior, and w → ∞ is the utility planner. Paired with the utility planner on the same 100 episodes at the same range (training and all other results: 10 m); p Holm-corrected over the table.}
+\end{table}

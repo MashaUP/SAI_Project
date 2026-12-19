@@ -210,6 +210,12 @@ python scripts/analyze.py --budget 32   # the same with a 32-decision limit -> r
 python evaluate.py --planners policy semantic --checkpoint runs/e1_pc/model/checkpoint.pth --shuffle-rooms
 python scripts/eval_suite.py --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc_zsem --zero-features prior room --planners policy --only ideal n2 n8
 
+# why the semantics count so little (test time, see "Results"): files in results/diagnostics/
+python scripts/diagnose_semantics.py timing --planners semantic utility nearest semantic@1
+python scripts/diagnose_semantics.py inputs --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc
+python scripts/diagnose_semantics.py knockout --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc --groups frontiers guidepost
+python scripts/diagnose_semantics.py report
+
 # phase 2 style tests: lossy channel, limited range, delays, noisy semantics
 python evaluate.py --planners semantic --comm-drop 0.5 --comm-delay 2
 python evaluate.py --planners semantic --comm-range 20
@@ -459,22 +465,106 @@ full model solves 88% of the episodes within 32 decisions (93% for the first see
 baseline); pooled over both seeds the gain over the baseline is -1.5 steps [-2.5, -0.6] with 4 robots
 (p = 0.033) and -3.2 [-4.1, -2.3] with 8 (p = 0.002).
 
+### Why the policy uses the semantics so little
+
+The checks above show that, with perfect perception, the policy gains little from the semantics. On
+18 December the supervisor asked to find out why, by switching the components of the system on and
+off. `scripts/diagnose_semantics.py` does it at test time on the trained models (4 robots, ideal
+channel, the same 100 test episodes); every table is in
+[`results/diagnostics/report.md`](results/diagnostics/report.md). In short: in these buildings the
+semantics can only help in the last decisions of a search, so even a planner built on the prior gains
+nothing from it, and the reward gives the policy no reason to care.
+
+1. **The prior is worth nothing even to a planner built on it.** The `utility` planner is the
+   semantic frontier with the prior switched off. It is as fast as the semantic frontier with 2, 4
+   and 8 robots (semantic - utility: +0.5 [-1.2, +2.1], +0.6 [-0.4, +1.8] and +0.5 [-0.7, +1.6]
+   steps). No weighting of the prior helps: with every frontier cell counting P(target | room type) + w,
+   w from 0.1 to 3 gives between -0.3 and +0.6 steps, none significant. With a 5 m sensor range, where
+   rooms are seen only in part and the label arrives earlier, a strong prior even tends to hurt (+2.3
+   [+0.6, +4.0] steps with the default weight, +1.6 [+0.5, +2.7] with w = 0.3; p = 0.06 and 0.05
+   after correction).
+2. **The semantics act only at the end of a search.** Room types are drawn from the room size alone
+   (`assign_room_types`), with no rule on which room is next to which, so a label says nothing about
+   the rooms not seen yet: the prior can only point inside a room already in view. The full model
+   first sees a room that holds the target after 10.8 of its 14.7 decisions, and the target itself 2
+   decisions later (median; within one decision in 40% of the episodes), because the 10 m camera sees
+   most of a room at once. A target category also has 3.5 instances in 3.5 rooms per building, so
+   plain exploration soon meets one.
+3. **The reward does not tell semantic search from coverage.** Per robot and episode the two
+   relevance-weighted area terms are worth +1.6, against +20 for reaching the target, +5 for seeing
+   it, -7.3 of step penalty and +12.8 of exploration terms. Along the paths actually driven, weighting
+   the new area by the prior or by the room-blind mean relevance (as in the no-prior ablation) gives
+   the same reward (-0.01 per episode), so the critic cannot reward a semantic search.
+4. **The policy reacts to the room labels no more than to anything else.** At every decision of the
+   greedy policy (same episodes as `evaluate.py`) one input is changed and we count how often the
+   chosen node changes during the search, before the target is seen. Most decisions are close calls:
+   the action taken has 37% of the probability on average, among about 12 neighbouring nodes, so any
+   change flips some of them. Even E2b, which has no room labels and for which the target category
+   says nothing about the nodes, changes 18% of its choices when asked for another target. Renaming
+   the room types for the full model (every kitchen read as, say, a bathroom; corridors kept, prior
+   recomputed) changes 20% of its choices (19% for the second seed), about the same; shuffling the
+   explicit prior features 6%. Only the frontier information stands out (83%, 80% and 87% when
+   shuffled across the nodes), and the room input moved across the nodes (37%), which also moves the
+   corridors. Over whole episodes wrong labels cost 1.5 steps and zeroing the prior nothing.
+5. **Which components count.** Whole episodes with one input group set to zero, paired with the same
+   model with all inputs (difference in decision steps with 95% interval; p-values and SPL in the
+   report):
+
+| input group zeroed | full model, seed 0 | full model, seed 1 |
+|---|---|---|
+| frontier utility and directions | +59.9 [+49.1, +70.4] | +54.0 [+43.9, +64.3] |
+| guidepost (path to the nearest frontier or goal) | +3.0 [+0.6, +5.9] | +3.3 [+0.7, +6.8] |
+| prior and room labels | +1.7 [+0.3, +3.4] | +1.5 [-0.5, +3.4] |
+| teammate positions | +0.7 [-0.1, +1.5] | -0.1 [-1.1, +0.9] |
+| headings already observed | +0.2 [-0.3, +0.7] | +0.4 [0.0, +0.9] |
+| prior | -0.2 [-1.1, +0.5] | not run |
+
+Without frontier information the policy wanders (success within 128 decisions falls to 44% and 49%).
+The guidepost (MARVEL's path to the nearest frontier) is worth 3 steps (p = 0.08 and 0.07 after
+correction, SPL -0.037 and -0.031), the semantics about 1.5, and the positions of the teammates and
+the headings already observed nothing measurable; what matters about the teammates probably reaches
+each robot through the shared map, where the frontiers they explore disappear.
+
+![input groups switched off](results/diagnostics/figures/diag_knockout.png)
+
+**What we conclude.** The semantic part works as intended (the semantic heuristic is hurt by wrong
+labels, E2b gives identical episodes with shuffled labels) and the policy uses it, but this simulator
+gives it little to work with: semantics pay off only when a room label predicts something about what
+has not been seen yet. With perfect perception they are worth about 1.5 steps out of 15 (wrong or
+zeroed labels, both seeds), the size of the run-to-run variation: the ablation effects change sign
+between the two seeds, which is why the ablations cannot separate them.
+Where perception is imperfect they already matter: without fusion of noisy detections, the model
+trained without prior and room labels (E2b) needs 7.4 more steps (both seeds, p = 0.001).
+
+The intervention the diagnostics point to is in the environment, not in the policy or the reward: a
+building generator in which room types follow a spatial layout (kitchen next to dining room, bathrooms
+next to bedrooms), with a prior over neighbouring rooms. It changes the task, so we leave it as future
+work. The cheaper options are ruled out by point 1: a shorter sensor range or a team of 2 robots (the
+prior does not help a hand-made planner there either), or a larger weight on the semantic reward
+(along the paths driven it equals the plain area reward). So we did not retrain.
+
 ### Heuristic baselines
 
 | planner | robots | channel | success | SPL | steps | makespan (m) | first seen (step) |
 |---|---|---|---|---|---|---|---|
 | nearest frontier | 2 | ideal | 1.00 | 0.471 | 31.6 ± 26.9 | 152.5 ± 126.9 | 30.7 ± 27.0 |
 | semantic frontier | 2 | ideal | 1.00 | 0.521 | 22.5 ± 18.5 | 136.9 ± 114.1 | 21.7 ± 18.6 |
+| utility frontier (no prior) | 2 | ideal | 1.00 | 0.535 | 22.0 ± 19.2 | 132.1 ± 116.3 | 21.1 ± 19.3 |
 | nearest frontier | 4 | ideal | 1.00 | 0.543 | 20.2 ± 16.0 | 118.8 ± 94.9 | 18.9 ± 16.0 |
 | semantic frontier | 4 | ideal | 1.00 | 0.557 | 18.1 ± 15.1 | 119.6 ± 100.1 | 17.1 ± 15.2 |
+| utility frontier (no prior) | 4 | ideal | 1.00 | 0.562 | 17.5 ± 14.4 | 114.8 ± 96.5 | 16.5 ± 14.4 |
 | semantic frontier | 4 | 50% drops, 2-step delay | 1.00 | 0.518 | 20.8 ± 17.5 | 128.3 ± 109.9 | 20.0 ± 17.8 |
 | semantic frontier | 4 | 20 m range | 1.00 | 0.586 | 16.6 ± 13.3 | 107.9 ± 86.0 | 15.7 ± 13.4 |
 | nearest frontier, no claims | 4 | ideal | 1.00 | 0.506 | 24.2 ± 18.6 | 124.7 ± 95.6 | 23.2 ± 18.6 |
 | semantic frontier, no claims | 4 | ideal | 1.00 | 0.561 | 20.7 ± 18.8 | 125.2 ± 113.9 | 19.7 ± 18.8 |
 
-- The semantic prior helps the hand-written planner: 9.0 ± 1.6 fewer steps with two robots (better
-  in 75% of the episodes) and 2.1 ± 0.8 with four (better in 56%, worse in 31%). Makespan changes
-  less, because the semantic planner accepts longer moves towards promising rooms.
+- The semantic frontier needs fewer steps than the nearest frontier: 9.0 ± 1.6 with two robots
+  (better in 75% of the episodes) and 2.1 ± 0.8 with four (better in 56%, worse in 31%). This gain
+  does not come from the prior. The utility frontier (`--planners utility`, added on 18 December) is
+  the same planner with the prior switched off, and it is as fast: semantic - utility is +0.5 steps
+  [-1.2, +2.1] with two robots and +0.6 [-0.4, +1.8] with four, not significant. What helps is
+  ranking frontiers by the unknown area they reveal per meter of path (see "Why the policy uses the
+  semantics so little").
 - Communication: 50% message drops and a 2-step delay cost the semantic planner 2.7 ± 1.0 steps. A
   20 m range limit makes it slightly faster (1.5 ± 0.6 fewer steps), consistent with the next point:
   fewer claims received means fewer detours.
@@ -522,11 +612,12 @@ semantic_marl/
   motion.py, utils.py, plotting.py
 maps/train, maps/test      MARVEL maps
 scripts/                   eval_suite.py (all report settings), analyze.py (report tables and figures),
-                           check_platform.py, colab_train.ipynb, bench_update.py, smoke test,
-                           semantic map rendering
+                           diagnose_semantics.py (why the semantics count little), check_platform.py,
+                           colab_train.ipynb, bench_update.py, smoke test, semantic map rendering
 tests/                     unit tests
 results/                   evaluation CSVs and summaries (reference platform, see results/README.md);
-                           results/analysis/ holds the report tables (Markdown, LaTeX) and figures
+                           results/analysis/ holds the report tables (Markdown, LaTeX) and figures,
+                           results/diagnostics/ the diagnostics of the use of semantics
 runs/                      checkpoints, TensorBoard logs, GIFs (git-ignored), e.g. runs/e1
 ```
 
@@ -541,7 +632,10 @@ Phase 1 (ground truth, synchronized):
 - [x] test-time feature ablation: the full model evaluated with prior and room columns zeroed, without retraining
 - [x] shuffled room labels at test time, for every model and the semantic baseline
 - [x] success rate for tighter step limits (exact, from the same evaluations)
-- [ ] a harder setting where semantics should matter with perfect perception (2 robots in training, narrower FoV)
+- [x] why the policy uses the semantics so little: test-time diagnostics (`scripts/diagnose_semantics.py`)
+- [ ] a setting where semantics matter with perfect perception: not 2 robots or a 5 m sensor range (the
+  prior does not help a hand-made planner there either), but buildings whose room types follow a spatial
+  layout (a label then says something about the rooms not seen yet)
 - [ ] generalization to other FoV / sensor range
 
 Phase 2 (optional):

@@ -206,12 +206,7 @@ class Agent:
         cells = get_cell_position_from_coords(coords, self.belief.map_info).reshape(-1, 2)
         room = self.belief.room[cells[:, 1], cells[:, 0]].astype(int)
         relevance = relevance_of_room_types(room, targets)
-        sem_utility = np.zeros(n, dtype=np.float32)
-        for i, nd in enumerate(nodes):
-            if nd.utility > 0 and len(targets) > 0:
-                f = np.array(list(nd.observable_frontiers))
-                fc = get_cell_position_from_coords(f, self.belief.map_info).reshape(-1, 2)
-                sem_utility[i] = relevance_of_room_types(self.belief.room[fc[:, 1], fc[:, 0]].astype(int), targets).sum()
+        sem_utility = self.semantic_utility(nodes, targets)
 
         goal = self._goal_flags(coords, targets)
         target_known = float(goal.any())
@@ -271,6 +266,20 @@ class Agent:
                'utility': utility, 'sem_utility': sem_utility, 'relevance': relevance, 'goal': goal, 'room': room,
                'guide_target': guide_target, 'current': cur}
         return obs, aux
+
+    def semantic_utility(self, nodes, targets, room_map=None):
+        """Frontier cells observable from every node, each weighted by P(target | room type of that cell).
+        room_map renames the room types (index = known type); used only by scripts/diagnose_semantics.py."""
+        sem_utility = np.zeros(len(nodes), dtype=np.float32)
+        for i, nd in enumerate(nodes):
+            if nd.utility > 0 and len(targets) > 0:
+                f = np.array(list(nd.observable_frontiers))
+                fc = get_cell_position_from_coords(f, self.belief.map_info).reshape(-1, 2)
+                types = self.belief.room[fc[:, 1], fc[:, 0]].astype(int)
+                if room_map is not None:
+                    types = np.where(types >= 0, room_map[types], types)
+                sem_utility[i] = relevance_of_room_types(types, targets).sum()
+        return sem_utility
 
     def _goal_flags(self, coords, targets):
         goal = np.zeros(len(coords), dtype=np.float32)
