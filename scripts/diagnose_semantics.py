@@ -26,7 +26,7 @@ import csv
 import os
 import re
 import sys
-from multiprocessing import get_context
+from multiprocessing import get_all_start_methods, get_context
 
 import numpy as np
 
@@ -349,7 +349,10 @@ def write_csv(path, rows):
 def pool_map(fn, jobs, workers):
     if workers <= 1:
         return [fn(j) for j in jobs]
-    with get_context('fork').Pool(workers) as pool:
+    # fork where the platform has it; Windows spawns, which is fine because every setting travels in the job or in
+    # environment variables (feature flags), never in module state patched by the parent
+    method = 'fork' if 'fork' in get_all_start_methods() else None
+    with get_context(method).Pool(workers) as pool:
         return pool.map(fn, jobs, chunksize=1)
 
 
