@@ -32,7 +32,7 @@ python evaluate.py --planners nearest semantic --n-maps 100          # baselines
 python train.py                                # full training (Ray, values in config.py)
 python train.py --workers 0 --smoke            # in-process tiny run, good for debugging
 python train.py --run-name e2a --no-prior      # ablations: e2b = --no-prior --no-room, e4 = --train-algo 0
-python train.py --run-name e2e --e2e --aux-weight 1 --prior-anneal 4000 --sensor-range 5 --episodes 8000   # end-to-end semantics (docs/end_to_end_semantics_plan.md)
+python train.py --run-name e2e5_a2k --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --episodes 4000   # end-to-end semantics (docs/end_to_end_semantics_plan.md)
 # scripts/colab_train.ipynb                    # Colab T4 training + Drive checkpointing (--resume)
 python evaluate.py --planners policy semantic --checkpoint runs/e1/model/checkpoint.pth --gifs 3
 python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1   # all report settings

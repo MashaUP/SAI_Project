@@ -88,17 +88,16 @@ target is reached.
 
 - Sensor range 5 m (`--sensor-range 5`): at 10 m even the best hand-made planner gains nothing
   from semantics, so there is nothing to learn.
-- More episodes: the 4,000-episode runs still had a falling entropy. Target 8,000, decided on the
-  curves (`Losses/Entropy`, `Perf/steps`).
-- Budget: Colab has 2 vCPUs and the rollouts limit the rate. At 10 m we measured about 200-400
-  episodes/h; at 5 m episodes are about twice as long, so roughly 100-200 episodes/h, i.e. 40-80 h
-  and 70-140 compute units for 8,000 episodes. 200 units a month fit about one such run. First a
-  20-minute measuring run at 5 m (about 0.5 units) with `scripts/colab_train.ipynb`.
+- Episodes: 4,000, the same budget as E1 and the ablations, so the comparison is fair. The prior in the
+  reward is annealed over the first 2,000 (`--prior-anneal 2000`), so the second half trains on the
+  final objective only.
+- Measured on Colab T4 (20 December, 2 workers): 296 episodes/h at 5 m and about 1.3 compute units
+  per hour, so a 4,000-episode run takes about 13.5 h and 17-18 units (two 2,000-episode sessions).
 
 | run | command (on top of `--sensor-range 5`) | question |
 |---|---|---|
-| C (main) | `--e2e --aux-weight W --prior-anneal 4000 --episodes 8000` | does the end-to-end policy reach the hand-written prior? |
-| D (if units allow) | `--no-prior --no-room --episodes 8000` | reference without semantics at 5 m |
+| C (main) | `--e2e --aux-weight 1 --prior-anneal 2000 --episodes 4000` (run name `e2e5_a2k`) | does the end-to-end policy reach the hand-written prior? |
+| D | `--no-prior --no-room --episodes 4000` (run name `e2b5`) | reference without semantics at 5 m |
 | baselines | `evaluate.py --planners nearest utility semantic expected --sensor-range 5` | what a hand-made rule gains (CPU only) |
 
 Ablations of the single ingredients (no aux loss, no annealing) only if there is time.
@@ -128,7 +127,7 @@ Open:
 1. `AUX_LOSS_WEIGHT`: start at 1.0 and check that the policy loss is not dominated.
 2. `PRIOR_REWARD_ANNEAL` length (4,000 proposed) and `NOVEL_CELL_CONSTANT` (the mean relevance
    over all targets, so the reward keeps its size).
-3. Episodes: 8,000 or stop on a plateau.
+3. Episodes: decided, 4,000 (same budget as E1).
 
 
 ## Deviations from the plan (as implemented)
