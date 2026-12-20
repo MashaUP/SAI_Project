@@ -11,7 +11,8 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import CELL_SIZE, FREE, K_SIZE, NUM_HEADING_CANDIDATES, OCCUPIED  # noqa: E402
+import config as C  # noqa: E402
+from config import CELL_SIZE, FREE, K_SIZE, NUM_HEADING_CANDIDATES, OCCUPIED, R_STEP  # noqa: E402
 from semantic_marl.agent import NODE_INPUT_DIM  # noqa: E402
 from semantic_marl.belief import LocalBelief, Packet  # noqa: E402
 from semantic_marl.buffer import ReplayBuffer  # noqa: E402
@@ -472,7 +473,7 @@ def test_aux_labels_are_the_objects_of_the_true_room():
 def test_e2e_reward_is_recomputed_from_its_ingredients(monkeypatch):
     import random
     import semantic_marl.rollout as rollout
-    from config import W_SEMANTIC_IND, W_SEMANTIC_TEAM
+    from config import W_EXPLORE, W_SEMANTIC_IND, W_SEMANTIC_TEAM
     from semantic_marl.buffer import blend_reward
     from semantic_marl.semantics import NOVEL_CELL_CONSTANT
     monkeypatch.setattr(rollout, 'USE_E2E_FEATURES', True)
@@ -482,10 +483,11 @@ def test_e2e_reward_is_recomputed_from_its_ingredients(monkeypatch):
     _, data1 = _collected_episode(prior_weight=1.0)
     for tr, t0, t1 in zip(data, data0, data1):
         assert tr['reward_parts'] == t0['reward_parts'] == t1['reward_parts'], 'the ingredients do not depend on the weight'
-        rest, ip, ic, tp, tc = tr['reward_parts']
+        rest, ip, ic, tp, tc, ex = tr['reward_parts']
         # w = 0: a constant weight per novel cell, no number of the prior table; w = 1: the prior only
-        assert np.isclose(t0['reward'], rest + NOVEL_CELL_CONSTANT * (W_SEMANTIC_IND * ic + W_SEMANTIC_TEAM * tc))
-        assert np.isclose(t1['reward'], rest + W_SEMANTIC_IND * ip + W_SEMANTIC_TEAM * tp)
+        # (default reward: the MARVEL exploration terms weigh W_EXPLORE, as before they were kept apart)
+        assert np.isclose(t0['reward'], rest + W_EXPLORE * ex + NOVEL_CELL_CONSTANT * (W_SEMANTIC_IND * ic + W_SEMANTIC_TEAM * tc))
+        assert np.isclose(t1['reward'], rest + W_EXPLORE * ex + W_SEMANTIC_IND * ip + W_SEMANTIC_TEAM * tp)
     assert any(tr['reward_parts'][2] > 0 for tr in data), 'some novel area must have been seen'
     # the buffer re-weights at sampling time
     buf = ReplayBuffer(100)
@@ -519,3 +521,65 @@ def test_aux_head_loss_decreases_and_sac_update_logs_it():
     opts = tuple(torch.optim.Adam(p, lr=1e-3) for p in (policy.parameters(), q1.parameters(), q2.parameters(), [log_alpha]))
     stats = sac_update(buf.sample(4, 'cpu', True, True, extras=True), policy, q1, q2, t1, t2, opts, log_alpha, 0.1, aux_weight=1.0)
     assert len(stats) == 11 and np.all(np.isfinite(stats))
+
+
+def test_blend_reward_with_six_parts():
+    from config import W_EXPLORE, W_SEMANTIC_IND, W_SEMANTIC_TEAM
+    from semantic_marl.buffer import blend_reward
+    from semantic_marl.semantics import NOVEL_CELL_CONSTANT as c
+    five = [1.0, 2.0, 3.0, 4.0, 5.0]
+    base = 1.0 + W_SEMANTIC_IND * (0.5 * 2 + 0.5 * c * 3) + W_SEMANTIC_TEAM * (0.5 * 4 + 0.5 * c * 5)
+    assert np.isclose(blend_reward(five, 0.5), base), 'five parts: the MARVEL terms are inside `rest`'
+    assert np.isclose(blend_reward(five + [2.0], 0.5), base + W_EXPLORE * 2.0), 'default explore weight'
+    assert np.isclose(blend_reward(five + [2.0], 0.5, 0.1), base + 0.2)
+    assert np.allclose(blend_reward(np.array([five + [2.0]] * 3), 0.5, 0.0), base)
+
+
+def test_in_target_room_follows_the_true_rooms():
+    env = Episode(TEST_MAP, make_planner('nearest', rng=np.random.default_rng(0)), n_agents=2, seed=2, max_steps=2).env
+    sem = env.semantics
+    inst = sem.instances[0]
+    ys, xs = np.nonzero(sem.room_id == inst['room'])
+    other = [c for c in range(N_OBJECTS) if not any(i['room'] == inst['room'] and i['category'] == c for i in sem.instances)]
+    assert env.in_target_room(ys, xs, [inst['category']]).all()
+    assert not env.in_target_room(ys, xs, other).any() and not env.in_target_room(ys, xs, []).any()
+    wy, wx = np.nonzero(sem.room_id < 0)
+    assert not env.in_target_room(wy, wx, list(range(N_OBJECTS))).any(), 'walls and unknown cells belong to no room'
+    assert env.in_target_room(ys, xs, other + [inst['category']]).all(), 'any of the targets will do'
+
+
+def test_e2e_reward_fixes(monkeypatch):
+    import semantic_marl.rollout as rollout
+    monkeypatch.setattr(rollout, 'USE_E2E_FEATURES', True)
+    _, base = _collected_episode(steps=6)
+    # a different reward never changes the behaviour of a fixed planner: same episode, other rewards
+    _, room = _collected_episode(steps=6, room_weight=2.0)
+    assert [t['action'] for t in base] == [t['action'] for t in room]
+    assert all(r['reward_parts'][0] >= b['reward_parts'][0] for r, b in zip(room, base))
+    assert any(r['reward_parts'][0] > b['reward_parts'][0] for r, b in zip(room, base)), 'cells of a target room were found'
+    # exploration off once every target is known: step penalty, bonuses and progress stay, the rest is zero
+    ep, _ = _collected_episode(steps=2, explore_off_when_known=True, target_reward=50.0)
+    info = [{'explore_reward': 1.0, 'novel_prior': 3.0, 'novel_count': 4, 'novel_room': 5}] * ep.n_agents
+    novel = (6.0, 7, 8)
+    _, known = ep._e2e_rewards(info, [0.0] * ep.n_agents, [], [], [], novel, all_known=True)
+    _, unknown = ep._e2e_rewards(info, [0.0] * ep.n_agents, [], [], [], novel, all_known=False)
+    assert all(p[1:] == [0.0] * 5 for p in known) and all(p[0] == R_STEP for p in known)
+    assert all(p[1] > 0 and p[5] != 0 for p in unknown)
+    _, reached = ep._e2e_rewards(info, [0.0] * ep.n_agents, [], [], [0], novel, all_known=True)
+    assert all(np.isclose(p[0], R_STEP + 50.0) for p in reached), 'target_reward replaces R_TARGET_REACHED'
+
+
+def test_resume_from_flag_parses(monkeypatch):
+    import train
+    monkeypatch.setattr(sys, 'argv', ['train.py', '--run-name', 'x', '--resume-from', 'runs/a/model/checkpoint.pth',
+                                      '--target-reward', '50', '--room-weight', '2', '--explore-final', '0.1',
+                                      '--explore-off-when-known'])
+    args = train.parse_args()
+    assert args.resume_from == 'runs/a/model/checkpoint.pth' and args.target_reward == 50 and args.room_weight == 2
+    assert args.explore_final == 0.1 and args.explore_off_when_known
+    kw = train.episode_kwargs(args)
+    assert kw['target_reward'] == 50 and kw['room_weight'] == 2 and kw['explore_off_when_known']
+    assert train.explore_weight(0, 2000, 0.1) == C.W_EXPLORE and np.isclose(train.explore_weight(5000, 2000, 0.1), 0.1)
+    monkeypatch.setattr(sys, 'argv', ['train.py'])
+    d = train.parse_args()
+    assert d.resume_from is None and d.target_reward == C.R_TARGET_REACHED and d.explore_final == C.W_EXPLORE

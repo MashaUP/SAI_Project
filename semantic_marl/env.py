@@ -212,18 +212,35 @@ class SemanticEnv:
                     obj[spurious] = self.noise_rng.integers(1, N_OBJECTS + 1, size=len(spurious))
         return Packet(ys=ys, xs=xs, occ=occ, room=room, obj=obj, step=step)
 
-    def room_objects(self, cells):
-        """(n, N_OBJECTS) bool: object categories present in the ground-truth room of each (x, y) cell.
-        Privileged: critic input and auxiliary-loss labels, never an agent observation."""
+    def _room_table(self):
         if self._room_object_table is None:
             table = np.zeros((int(self.semantics.room_id.max()) + 1, N_OBJECTS), dtype=bool)
             for inst in self.semantics.instances:
                 table[inst['room'], inst['category']] = True
             self._room_object_table = table
+        return self._room_object_table
+
+    def room_objects(self, cells):
+        """(n, N_OBJECTS) bool: object categories present in the ground-truth room of each (x, y) cell.
+        Privileged: critic input and auxiliary-loss labels, never an agent observation."""
+        table = self._room_table()
         cells = np.asarray(cells, dtype=int).reshape(-1, 2)
         room = self.semantics.room_id[cells[:, 1], cells[:, 0]]
         out = np.zeros((len(cells), N_OBJECTS), dtype=bool)
-        out[room >= 0] = self._room_object_table[room[room >= 0]]
+        out[room >= 0] = table[room[room >= 0]]
+        return out
+
+    def in_target_room(self, ys, xs, targets):
+        """Bool mask: the cell (row ys, column xs) lies in a ground-truth room that holds an instance of any category in
+        `targets`. Privileged, reward only (--room-weight)."""
+        ys, xs = np.asarray(ys, dtype=int), np.asarray(xs, dtype=int)
+        out = np.zeros(ys.shape, dtype=bool)
+        targets = list(targets)
+        if not targets or not ys.size:
+            return out
+        room = self.semantics.room_id[ys, xs]
+        ok = room >= 0
+        out[ok] = self._room_table()[room[ok]][:, targets].any(axis=1)
         return out
 
     def team_novel(self, packet):

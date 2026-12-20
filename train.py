@@ -79,6 +79,17 @@ def parse_args():
                    help='--e2e: episodes over which the prior weight in the novel-area reward falls from 1 to 0')
     p.add_argument('--aux-weight', type=float, default=C.AUX_LOSS_WEIGHT,
                    help='weight of the auxiliary loss: predict the object categories in the true room of every node (0 = off)')
+    p.add_argument('--target-reward', type=float, default=C.R_TARGET_REACHED,
+                   help='team reward when a target is reached (--e2e runs: 50 makes ending the episode worth more than exploring on)')
+    p.add_argument('--room-weight', type=float, default=C.W_TARGET_ROOM,
+                   help='--e2e: reward for novel free cells in a room that really holds an unseen target (ground truth, reward only)')
+    p.add_argument('--explore-final', type=float, default=C.W_EXPLORE_FINAL,
+                   help='--e2e: the weight of the MARVEL exploration terms falls from W_EXPLORE to this value with the prior weight')
+    p.add_argument('--explore-off-when-known', action='store_true', default=C.EXPLORE_OFF_WHEN_KNOWN,
+                   help='--e2e: no exploration, coverage or room reward once every remaining target has been seen')
+    p.add_argument('--resume-from', default=None, metavar='PATH',
+                   help='like --resume but the first time start from this checkpoint (all the same checks) and write to runs/<run-name>; '
+                        'once that run has a checkpoint of its own, continue from it; the episode counter continues')
     p.add_argument('--gpu-mem-fraction', type=float, default=C.GPU_MEMORY_FRACTION,
                    help='cap on the share of GPU memory PyTorch may use, e.g. 0.8 on an 8 GB laptop GPU under Windows')
     p.add_argument('--train-algo', type=int, default=C.TRAIN_ALGO, choices=[0, 1, 2, 3],
@@ -103,7 +114,8 @@ def episode_kwargs(args):
                 comm_range=args.comm_range, comm_drop=args.comm_drop, comm_delay=args.comm_delay,
                 room_noise=args.room_noise, obj_fn=args.obj_fn, obj_fp=args.obj_fp,
                 semantic_fusion=C.SEMANTIC_FUSION and not args.no_fusion, max_steps=args.max_steps,
-                aux_labels=args.aux_weight > 0)
+                aux_labels=args.aux_weight > 0, target_reward=args.target_reward, room_weight=args.room_weight,
+                explore_off_when_known=args.explore_off_when_known)
 
 
 def map_list(directory):
@@ -165,6 +177,11 @@ def run_critic(q, state):
 def prior_weight(episode, anneal):
     """--e2e: weight of the hand-written prior in the novel-area reward, 1 at the start, 0 after `anneal` episodes."""
     return max(0.0, 1.0 - episode / anneal) if anneal > 0 else 0.0
+
+
+def explore_weight(episode, anneal, final=C.W_EXPLORE_FINAL):
+    """--e2e: weight of the MARVEL exploration terms, W_EXPLORE at the start and `final` once the prior weight is 0."""
+    return final + (C.W_EXPLORE - final) * prior_weight(episode, anneal)
 
 
 def aux_terms(logits, labels, padding_mask):
@@ -298,21 +315,24 @@ def main():
     entropy_target = C.TARGET_ENTROPY_SCALE * (-np.log(1 / C.K_SIZE))
 
     episode = 0
-    if args.resume and os.path.exists(f'{model_dir}/checkpoint.pth'):
-        ckpt = torch.load(f'{model_dir}/checkpoint.pth', map_location=device)
-        check_feature_flags(ckpt, f'{model_dir}/checkpoint.pth')
+    resume_path = f'{model_dir}/checkpoint.pth'
+    if args.resume_from and not os.path.exists(resume_path):
+        resume_path = args.resume_from  # first chunk of a new run; later chunks (or a restart) continue the run's own checkpoint
+    if (args.resume or args.resume_from) and os.path.exists(resume_path):
+        ckpt = torch.load(resume_path, map_location=device)
+        check_feature_flags(ckpt, resume_path)
         if ckpt.get('train_algo', 3) != args.train_algo:  # checkpoints older than this key were all TRAIN_ALGO 3
-            raise ValueError(f"{model_dir}/checkpoint.pth was trained with TRAIN_ALGO {ckpt.get('train_algo', 3)}, "
+            raise ValueError(f"{resume_path} was trained with TRAIN_ALGO {ckpt.get('train_algo', 3)}, "
                              f'not {args.train_algo}: use the same --train-algo or another --run-name')
         if ckpt.get('seed', 0) != args.seed:  # checkpoints older than this key were all seed 0
-            raise ValueError(f"{model_dir}/checkpoint.pth was trained with --seed {ckpt.get('seed', 0)}, "
+            raise ValueError(f"{resume_path} was trained with --seed {ckpt.get('seed', 0)}, "
                              f'not {args.seed}: use the same --seed or another --run-name')
         for key, value in (('aux_weight', args.aux_weight), ('prior_anneal', args.prior_anneal if args.e2e else None)):
             if value is not None and key in ckpt and ckpt[key] != value:  # the e2e flag itself is checked with the feature flags
-                raise ValueError(f"{model_dir}/checkpoint.pth was trained with {key} {ckpt[key]}, not {value}: "
+                raise ValueError(f"{resume_path} was trained with {key} {ckpt[key]}, not {value}: "
                                  f'use the same value or another --run-name')
         if args.aux_weight > 0 and ckpt.get('aux_weight', 0.0) == 0:
-            raise ValueError(f'{model_dir}/checkpoint.pth was trained without the auxiliary loss: use another --run-name')
+            raise ValueError(f'{resume_path} was trained without the auxiliary loss: use another --run-name')
         policy.load_state_dict(ckpt['policy_model'])
         q1.load_state_dict(ckpt['q_net1_model'])
         q2.load_state_dict(ckpt['q_net2_model'])
@@ -323,7 +343,9 @@ def main():
         q2_opt.load_state_dict(ckpt['q_net2_optimizer'])
         alpha_opt.load_state_dict(ckpt['log_alpha_optimizer'])
         episode = ckpt['episode']
-        print(f'Resumed from episode {episode}')
+        print(f'Resumed from {resume_path} at episode {episode}')
+    elif args.resume_from:
+        raise FileNotFoundError(f'--resume-from {args.resume_from}: no such checkpoint')
     q1_target.load_state_dict(q1.state_dict())
     q2_target.load_state_dict(q2.state_dict())
     q1_target.eval()
@@ -396,7 +418,8 @@ def main():
                     t_update = time.time()
                     stats, dropped = guarded_update(
                         lambda: buffer.sample(args.batch_size, device, use_gt, use_agents, extras=args.aux_weight > 0,
-                                              prior_weight=prior_weight(episode, args.prior_anneal) if args.e2e else None),
+                                              prior_weight=prior_weight(episode, args.prior_anneal) if args.e2e else None,
+                                              explore_weight=explore_weight(episode, args.prior_anneal, args.explore_final)),
                         lambda batch: sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target,
                                                  args.aux_weight))
                     if dropped:
@@ -424,6 +447,7 @@ def main():
                     names += ['Losses/aux_bce', 'Losses/aux_acc']
                 if args.e2e:
                     writer.add_scalar('Reward/prior_weight', prior_weight(episode, args.prior_anneal), episode)
+                    writer.add_scalar('Reward/explore_weight', explore_weight(episode, args.prior_anneal, args.explore_final), episode)
                 for name, value in zip(names, np.nanmean(np.array(train_log), axis=0)):
                     writer.add_scalar(name, value, episode)
                 if update_times:
@@ -447,7 +471,10 @@ def main():
                         'q_net1_optimizer': q1_opt.state_dict(), 'q_net2_optimizer': q2_opt.state_dict(),
                         'log_alpha_optimizer': alpha_opt.state_dict(), 'episode': episode, 'node_input_dim': NODE_INPUT_DIM,
                         'feature_flags': feature_flags(), 'train_algo': args.train_algo, 'seed': args.seed,
-                        'aux_weight': args.aux_weight, 'prior_anneal': args.prior_anneal}
+                        'aux_weight': args.aux_weight, 'prior_anneal': args.prior_anneal,
+                        # informational: changing the reward on --resume-from is the point, so these are never checked
+                        'target_reward': args.target_reward, 'room_weight': args.room_weight,
+                        'explore_final': args.explore_final, 'explore_off_when_known': args.explore_off_when_known}
                 save_checkpoint(ckpt, f'{model_dir}/checkpoint.pth')
                 print(f'saved checkpoint at episode {episode} ({updates} updates)')
     except KeyboardInterrupt:

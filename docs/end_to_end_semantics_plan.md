@@ -139,3 +139,34 @@ Open:
 - `sac_update` returns two more values (aux BCE, aux accuracy) when `aux_weight > 0`, nine otherwise.
 - `--resume` refuses a different `--aux-weight`, and a different `--prior-anneal` with `--e2e`; the flag itself is checked with the feature flags.
 - Not touched: `scripts/diagnose_semantics.py` groups do not list the two new column groups yet.
+
+## Reward fixes (implemented)
+
+Run `e2e5_a2k` (prior annealed to 0 at episode 2,000) learned to walk away from a target it had already seen (test map 76:
+the goal node is a direct neighbour of all four robots at step 1, they explore 128 steps instead). Cause: with `w = 0` the
+dense exploration reward is +0.4 to +1.9 per step, worth more over the rest of the house than `R_TARGET_REACHED = 20`, which
+ends the episode. Fixes, all off by default (defaults reproduce the `e2e5_a2k` reward; checked on 135 transitions, maximum
+difference 4e-15), switched on by flags:
+
+- `--target-reward` (`Episode(target_reward=)`): the reward for reaching a target, 50 in the new run.
+- `--room-weight` (`W_TARGET_ROOM`): novel free cells in a room that really holds a remaining, still unseen target
+  (`env.in_target_room`, ground truth in the reward only). Not "rooms of the right type": the policy still has to learn which
+  labels and objects predict those rooms.
+- `--explore-final` (`W_EXPLORE_FINAL`): the MARVEL exploration terms are weighted `explore_final + (W_EXPLORE - explore_final) * w`,
+  so they fall with the prior; the new run uses 0.1 (some push towards the unknown is still needed when nothing useful is in sight).
+  They became a sixth entry of `reward_parts` (`[rest, ind_prior, ind_count, team_prior, team_count, explore]`) and
+  `buffer.blend_reward(parts, prior_weight, explore_weight)` weights them at sampling time; five-part transitions still work.
+- `--explore-off-when-known`: once every remaining target was seen before the step, parts 1 to 5 and the room term are 0. Step
+  penalty, seen/reached bonuses and progress stay, so only reaching the target pays.
+- `--resume-from PATH`: new run from another run's checkpoint (same checks, episode counter continues). Once `runs/<run-name>`
+  has a checkpoint of its own, that one is continued, so a restart or another Colab chunk does not go back to the source.
+  The new reward flags are stored in the checkpoint but never checked on resume.
+
+Command (`scripts/colab_train.ipynb`, run `e2e5_fix`, `EPISODES = 1800`):
+
+```bash
+python train.py --run-name e2e5_fix --resume-from runs/e2e5_a2k/model/checkpoint.pth --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --episodes 1800 --target-reward 50 --room-weight 2 --explore-final 0.1 --explore-off-when-known
+```
+
+Not done: the reward stored at collection time uses the default prior and explore weights (train.py recomputes it at sampling);
+`scripts/diagnose_semantics.py` groups still lack the e2e columns.

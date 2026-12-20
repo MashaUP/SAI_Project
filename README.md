@@ -145,7 +145,22 @@ headings (pruned by information gain). The robot always has to move.
 With `--e2e` each novel free cell is worth `w * relevance_with_unknown(room) + (1 - w) * NOVEL_CELL_CONSTANT`, where `w` falls
 linearly from 1 to 0 over the first `--prior-anneal` episodes (default 4,000) and `NOVEL_CELL_CONSTANT` is the mean room-blind
 weight over the 13 targets. Every transition stores the ingredients (prior-weighted area and cell count, individual and team), and
-the reward is recomputed with the current `w` when a batch is sampled, so the critic never mixes weights. `--aux-weight W` adds an
+the reward is recomputed with the current `w` when a batch is sampled, so the critic never mixes weights.
+
+Reward fixes for `--e2e` (all off by default; the defaults reproduce the reward of run `e2e5_a2k`): a policy whose prior weight
+had fallen to 0 learned to walk away from a target it had already seen, because the dense exploration reward over the rest of
+the house was worth more than the +20 that ends the episode. The fixes are
+
+| flag | effect |
+|---|---|
+| `--target-reward R` | team reward for reaching a target (default 20; 50 makes ending the episode worth more than exploring on) |
+| `--room-weight W` | extra `W * cells / S` for novel free cells in a ground-truth room that holds a remaining, still unseen target (individual, plus the team's unique cells at weight 0.5/1.0), reward only |
+| `--explore-final X` | the weight of the MARVEL exploration terms falls from 0.5 to `X` together with the prior weight (default 0.5 = constant) |
+| `--explore-off-when-known` | once every remaining target has been seen, exploration, coverage and room terms are 0: step penalty, seen/reached bonuses and progress remain |
+| `--resume-from PATH` | start a new run (`--run-name`) from that checkpoint, same checks as `--resume`; the reward flags are not checked, changing the reward is the point |
+
+The unweighted exploration terms are a sixth reward ingredient, so `Reward/explore_weight` in TensorBoard follows the schedule and
+the buffer re-weights them at sampling time like the prior. `--aux-weight W` adds an
 auxiliary loss to the policy: a head on the node embeddings predicts which object categories are in each node's true room
 (binary cross-entropy over the real nodes, ground truth used in training only; `Losses/aux_bce`, `Losses/aux_acc` in TensorBoard).
 

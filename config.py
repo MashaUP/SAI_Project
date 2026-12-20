@@ -119,6 +119,13 @@ W_PROGRESS = 0.5  # individual, graph distance reduction towards a known target 
 # --e2e only: the novel-area weight is w * relevance_with_unknown(room) + (1 - w) * NOVEL_CELL_CONSTANT, with w falling
 # linearly from 1 to 0 over the first PRIOR_REWARD_ANNEAL episodes (train.py --prior-anneal): the prior is a teacher, not the goal
 PRIOR_REWARD_ANNEAL = 4000
+# --e2e reward fixes (defaults = the reward of run e2e5_a2k). Without them a policy trained with the prior annealed to 0
+# learned to walk away from a target it had already seen: the dense exploration reward (about +0.4 to +1.9 per step)
+# over the rest of the house was worth more than ending the episode with R_TARGET_REACHED (map 76 of the test set).
+W_EXPLORE_FINAL = W_EXPLORE  # train.py --explore-final: W_EXPLORE falls to this value together with the prior weight
+W_TARGET_ROOM = 0.0  # train.py --room-weight: novel cells in a room that really holds an unseen target (ground truth)
+EXPLORE_OFF_WHEN_KNOWN = False  # train.py --explore-off-when-known: no exploration, coverage or room reward once every
+                                # remaining target has been seen, so that only reaching it pays
 # Auxiliary loss on the policy's node embeddings (train.py --aux-weight): predict the object categories in each node's
 # ground-truth room, so the encoder learns room-object relations from every observed room (ground truth used in training only)
 AUX_LOSS_WEIGHT = 0.0
