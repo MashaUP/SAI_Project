@@ -33,9 +33,9 @@ python train.py                                # full training (Ray, values in c
 python train.py --workers 0 --smoke            # in-process tiny run, good for debugging
 python train.py --run-name e2a --no-prior      # ablations: e2b = --no-prior --no-room, e4 = --train-algo 0
 python train.py --run-name e2e5_a2k --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --episodes 4000   # end-to-end semantics (docs/end_to_end_semantics_plan.md)
-# with the reward fixes (reach bonus 50, room-of-the-target reward, MARVEL terms annealed to 0.1, no exploration reward once
-# the target is known), from scratch: resuming e2e5_a2k with them (run e2e5_fix, --resume-from) made the policy avoid the target
-python train.py --run-name e2e5_rf --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --episodes 4000 --target-reward 50 --room-weight 2 --explore-final 0.1 --explore-off-when-known
+# potential-based shaping of the exploration rewards (cannot be exploited by delaying to see or reach the target; the
+# earlier fixes --target-reward / --explore-off-when-known, runs e2e5_fix and e2e5_rf, could), from scratch
+python train.py --run-name e2e5_pot --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --episodes 4000 --room-weight 2 --potential-shaping
 # scripts/colab_train.ipynb                    # Colab T4 training + Drive checkpointing (--resume)
 python evaluate.py --planners policy semantic --checkpoint runs/e1/model/checkpoint.pth --gifs 3
 python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1   # all report settings

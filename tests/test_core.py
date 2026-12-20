@@ -583,3 +583,69 @@ def test_resume_from_flag_parses(monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['train.py'])
     d = train.parse_args()
     assert d.resume_from is None and d.target_reward == C.R_TARGET_REACHED and d.explore_final == C.W_EXPLORE
+
+
+def _shaped_episode(seed, steps, monkeypatch=None, frontier_weight=None, **kwargs):
+    import semantic_marl.rollout as rollout
+    if frontier_weight is not None:
+        monkeypatch.setattr(rollout, 'W_FRONTIER_POTENTIAL', frontier_weight)
+    ep = Episode(TEST_MAP, make_planner('nearest', rng=np.random.default_rng(0)), n_agents=2, seed=seed, max_steps=steps,
+                 collect=True, potential_shaping=True, prior_weight=0.5, **kwargs)
+    metrics, data = ep.run()
+    n = len(data) // ep.n_agents  # robot-major
+    return metrics, [data[i * n:(i + 1) * n] for i in range(ep.n_agents)]
+
+
+def _discounted(values):
+    return float(sum(C.GAMMA ** t * v for t, v in enumerate(values)))
+
+
+def test_potential_shaping_telescopes_on_a_successful_episode(monkeypatch):
+    import semantic_marl.rollout as rollout
+    from semantic_marl.buffer import blend_reward
+    monkeypatch.setattr(rollout, 'USE_E2E_FEATURES', True)
+    metrics, robots = _shaped_episode(2, 40, room_weight=2.0)
+    assert metrics['success'] == 1 and metrics['steps'] >= 2
+    # a second run with the shaped frontier and room terms removed (the nearest-frontier planner ignores rewards, so it is
+    # the same episode): what the shaping adds is the difference of the two, and must sum to 0
+    monkeypatch.setattr(rollout, 'W_FRONTIER_POTENTIAL', 0.0)
+    _, plain = _shaped_episode(2, 40, room_weight=0.0)
+    for shaped, base in zip(robots, plain):
+        assert len(shaped) == len(base)
+        for k in (1, 2, 3, 4):  # prior and count, individual and team: pure potential terms
+            assert abs(_discounted([t['reward_parts'][k] for t in shaped])) < 1e-9
+        assert all(t['reward_parts'][5] == 0.0 for t in shaped)
+        assert abs(_discounted([a['reward_parts'][0] - b['reward_parts'][0] for a, b in zip(shaped, base)])) < 1e-9
+        for w in (0.0, 0.5, 1.0):
+            diff = [blend_reward(a['reward_parts'], w) - blend_reward(b['reward_parts'], w) for a, b in zip(shaped, base)]
+            # the plain run also shapes prior and count: take the shaped part of both away
+            novel = [blend_reward([0] + list(a['reward_parts'][1:5]) + [0], w) for a in shaped]
+            assert abs(_discounted(novel)) < 1e-9
+            assert abs(_discounted(diff)) < 1e-9
+    assert any(abs(t['reward_parts'][1]) > 1e-6 for t in robots[0]), 'the shaped terms are not all zero'
+
+
+def test_potential_shaping_gives_no_terminal_refund_on_a_timeout(monkeypatch):
+    import semantic_marl.rollout as rollout
+    monkeypatch.setattr(rollout, 'USE_E2E_FEATURES', True)
+    metrics, robots = _shaped_episode(3, 4)
+    assert metrics['success'] == 0 and all(t['done'] == 0 for t in robots[0])
+    # not terminal: F = gamma * c' - c on every step, so the discounted sum is gamma^T * (total) - not zero
+    for k in (1, 2, 3, 4):
+        assert abs(_discounted([t['reward_parts'][k] for t in robots[0]])) > 1e-6
+        assert all(np.isfinite(t['reward_parts'][k]) for t in robots[0])
+
+
+def test_potential_shaping_flags(monkeypatch):
+    import train
+    monkeypatch.setattr(sys, 'argv', ['train.py', '--potential-shaping'])
+    with pytest.raises(SystemExit):
+        train.parse_args()  # needs --e2e
+    monkeypatch.setattr(sys, 'argv', ['train.py', '--e2e', '--potential-shaping', '--explore-off-when-known'])
+    with pytest.raises(SystemExit):
+        train.parse_args()
+    monkeypatch.setattr(sys, 'argv', ['train.py', '--e2e', '--potential-shaping'])
+    args = train.parse_args()
+    assert train.episode_kwargs(args)['potential_shaping'] is True
+    monkeypatch.setattr(sys, 'argv', ['train.py'])
+    assert train.episode_kwargs(train.parse_args())['potential_shaping'] is False

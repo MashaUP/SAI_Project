@@ -126,6 +126,15 @@ W_EXPLORE_FINAL = W_EXPLORE  # train.py --explore-final: W_EXPLORE falls to this
 W_TARGET_ROOM = 0.0  # train.py --room-weight: novel cells in a room that really holds an unseen target (ground truth)
 EXPLORE_OFF_WHEN_KNOWN = False  # train.py --explore-off-when-known: no exploration, coverage or room reward once every
                                 # remaining target has been seen, so that only reaching it pays
+# --e2e potential-based shaping (train.py --potential-shaping). The dense novel-area, room and frontier rewards are replaced by
+# F = gamma * Phi(s') - Phi(s), Phi = their running total in the episode and Phi(terminal) = 0 (Ng, Harada, Russell 1999), which
+# cannot change the optimal policy: without it the exploration reward is a positive flow per step and delaying (or avoiding
+# to see / reach the target) pays. The MARVEL individual term depends on the action, so it cannot be shaped and is kept with a
+# small weight: it must stay below -R_STEP / max(explore_reward) = 0.5 / 2 = 0.25, so that no step has a positive
+# non-potential reward without real progress (a target seen or reached, or distance to a known target shortened).
+POTENTIAL_SHAPING = False
+W_EXPLORE_IND_POTENTIAL = 0.2  # weight of the individual MARVEL term (explore_reward, up to about 2 per step) under shaping
+W_FRONTIER_POTENTIAL = 0.5  # weight of the shaped team frontier term (replaces W_EXPLORE * team_frontier_reward)
 # Auxiliary loss on the policy's node embeddings (train.py --aux-weight): predict the object categories in each node's
 # ground-truth room, so the encoder learns room-object relations from every observed room (ground truth used in training only)
 AUX_LOSS_WEIGHT = 0.0

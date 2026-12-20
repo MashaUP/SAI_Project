@@ -186,3 +186,29 @@ Run `e2e5_rf`: same schedule as `e2e5_a2k` (prior annealed over 2,000 episodes, 
 ```bash
 python train.py --run-name e2e5_rf --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --episodes 4000 --target-reward 50 --room-weight 2 --explore-final 0.1 --explore-off-when-known
 ```
+
+## Potential-based shaping (run e2e5_pot)
+
+An offline audit of 124 real trajectories (nearest, expected, `e2e5_a2k`, `e2e5_fix` on test maps 1-30 and 76) showed that both
+e2e rewards have a positive per-step flow that makes delaying pay. Per-step reward without the one-shot bonuses:
+
+| scheme | before the target is seen | after it is seen |
+|---|---|---|
+| old (`e2e5_a2k`) | +0.56 to +0.76 at every `w` | +0.43 to +1.5 at every `w`: avoids reaching |
+| `--explore-off-when-known` (`e2e5_rf`) | +0.75 to +0.99 at `w = 1`, +0.07 to +0.16 at `w = 0`: avoids seeing | about 0 or negative |
+| potential shaping | non-potential part -0.11 to -0.50 at every `w` | no flow |
+
+Returns under the potential scheme at `w = 1` are ordered nearest +17.1 > expected +15.0 > `e2e5_a2k` +14.7 > `e2e5_fix` +4.5.
+Average exploration signal per step before the target is seen: team frontiers 0.5 * 1.34 = 0.67, room 0.22, novel area 0.16-0.19,
+MARVEL individual 0.5 * 0.63 = 0.32 (0.13 at weight 0.2).
+
+Implemented as `--potential-shaping` (`Episode._shaped_rewards`): novel-area prior and count (individual, team), the room term and
+the team frontier term become `F = gamma * Phi(s') - Phi(s)` with `Phi` their running total, and `-Phi(s)` on a successful last
+step. `reward_parts` keeps six entries (part 5 is 0, so `--explore-final` has nothing to anneal), so `blend_reward` re-weights the
+prior exactly as before. The MARVEL individual term stays unshaped at `W_EXPLORE_IND_POTENTIAL = 0.2 < 0.25`
+(see `config.py`). Telescoping is tested: on a successful episode the discounted sum of every shaped term is 0 to 1e-9; a
+timeout gets no refund. Run:
+
+```bash
+python train.py --run-name e2e5_pot --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --room-weight 2 --potential-shaping
+```

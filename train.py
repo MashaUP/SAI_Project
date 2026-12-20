@@ -87,6 +87,9 @@ def parse_args():
                    help='--e2e: the weight of the MARVEL exploration terms falls from W_EXPLORE to this value with the prior weight')
     p.add_argument('--explore-off-when-known', action='store_true', default=C.EXPLORE_OFF_WHEN_KNOWN,
                    help='--e2e: no exploration, coverage or room reward once every remaining target has been seen')
+    p.add_argument('--potential-shaping', action='store_true', default=C.POTENTIAL_SHAPING,
+                   help='--e2e: potential-based shaping of the novel-area, room and team frontier rewards (cannot change the '
+                        'optimal policy); not with --explore-off-when-known')
     p.add_argument('--resume-from', default=None, metavar='PATH',
                    help='like --resume but the first time start from this checkpoint (all the same checks) and write to runs/<run-name>; '
                         'once that run has a checkpoint of its own, continue from it; the episode counter continues')
@@ -99,6 +102,10 @@ def parse_args():
                    help='changes network initialization, action and replay sampling, map order and training buildings')
     p.add_argument('--smoke', action='store_true', help='tiny end-to-end run to check the pipeline')
     args = p.parse_args()
+    if args.potential_shaping and not args.e2e:
+        p.error('--potential-shaping needs --e2e')
+    if args.potential_shaping and args.explore_off_when_known:
+        p.error('--potential-shaping and --explore-off-when-known do not mix')
     if args.smoke:
         args.workers = min(args.workers, 2)
         args.episodes = 6
@@ -115,7 +122,7 @@ def episode_kwargs(args):
                 room_noise=args.room_noise, obj_fn=args.obj_fn, obj_fp=args.obj_fp,
                 semantic_fusion=C.SEMANTIC_FUSION and not args.no_fusion, max_steps=args.max_steps,
                 aux_labels=args.aux_weight > 0, target_reward=args.target_reward, room_weight=args.room_weight,
-                explore_off_when_known=args.explore_off_when_known)
+                explore_off_when_known=args.explore_off_when_known, potential_shaping=args.potential_shaping)
 
 
 def map_list(directory):
@@ -327,7 +334,8 @@ def main():
         if ckpt.get('seed', 0) != args.seed:  # checkpoints older than this key were all seed 0
             raise ValueError(f"{resume_path} was trained with --seed {ckpt.get('seed', 0)}, "
                              f'not {args.seed}: use the same --seed or another --run-name')
-        for key, value in (('aux_weight', args.aux_weight), ('prior_anneal', args.prior_anneal if args.e2e else None)):
+        for key, value in (('aux_weight', args.aux_weight), ('prior_anneal', args.prior_anneal if args.e2e else None),
+                           ('potential_shaping', args.potential_shaping)):
             if value is not None and key in ckpt and ckpt[key] != value:  # the e2e flag itself is checked with the feature flags
                 raise ValueError(f"{resume_path} was trained with {key} {ckpt[key]}, not {value}: "
                                  f'use the same value or another --run-name')
@@ -474,7 +482,8 @@ def main():
                         'aux_weight': args.aux_weight, 'prior_anneal': args.prior_anneal,
                         # informational: changing the reward on --resume-from is the point, so these are never checked
                         'target_reward': args.target_reward, 'room_weight': args.room_weight,
-                        'explore_final': args.explore_final, 'explore_off_when_known': args.explore_off_when_known}
+                        'explore_final': args.explore_final, 'explore_off_when_known': args.explore_off_when_known,
+                        'potential_shaping': args.potential_shaping}
                 save_checkpoint(ckpt, f'{model_dir}/checkpoint.pth')
                 print(f'saved checkpoint at episode {episode} ({updates} updates)')
     except KeyboardInterrupt:

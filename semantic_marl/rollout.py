@@ -20,7 +20,7 @@ import numpy as np
 from config import (CELL_SIZE, COMM_DELAY, FRONTIER_CELL_SIZE, COMM_DROP_PROB, COMM_RANGE, FOV, FREE, GIF_DIR, MAX_EPISODE_STEP, N_AGENTS,
                     NODE_RESOLUTION, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, NUM_SIM_STEPS, OBJ_FN_PROB, OBJ_FP_PROB, ROOM_LABEL_SHUFFLE,
                     ROOM_NOISE_PROB, R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SEMANTIC_FUSION, SENSOR_RANGE,
-                    SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, USE_E2E_FEATURES, USE_PRIOR_FEATURES, VELOCITY, W_EXPLORE, W_PROGRESS, W_TARGET_ROOM, EXPLORE_OFF_WHEN_KNOWN, W_SEMANTIC_IND,
+                    SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, USE_E2E_FEATURES, USE_PRIOR_FEATURES, VELOCITY, W_EXPLORE, W_PROGRESS, W_TARGET_ROOM, EXPLORE_OFF_WHEN_KNOWN, POTENTIAL_SHAPING, W_EXPLORE_IND_POTENTIAL, W_FRONTIER_POTENTIAL, GAMMA, W_SEMANTIC_IND,
                     W_SEMANTIC_TEAM, YAW_RATE)
 from semantic_marl.agent import Agent
 from semantic_marl.buffer import blend_reward, compress_obs
@@ -71,7 +71,7 @@ class Episode:
                  success_mode=SUCCESS_MODE, max_steps=MAX_EPISODE_STEP, seed=None, collect=False, record=False,
                  gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False, room_shuffle=ROOM_LABEL_SHUFFLE,
                  prior_weight=1.0, aux_labels=False, target_reward=R_TARGET_REACHED, room_weight=W_TARGET_ROOM,
-                 explore_off_when_known=EXPLORE_OFF_WHEN_KNOWN, explore_weight=W_EXPLORE):
+                 explore_off_when_known=EXPLORE_OFF_WHEN_KNOWN, explore_weight=W_EXPLORE, potential_shaping=POTENTIAL_SHAPING):
         self.env = SemanticEnv(map_path, n_agents, fov, sensor_range, n_targets=n_targets, seed=seed,
                                room_noise=room_noise, obj_fn=obj_fn, obj_fp=obj_fp, room_shuffle=room_shuffle)
         self.comm = CommChannel(n_agents, comm_range, comm_drop, comm_delay, rng=np.random.default_rng(None if seed is None else seed + 1))
@@ -95,6 +95,10 @@ class Episode:
         self.room_weight = room_weight
         self.explore_off_when_known = explore_off_when_known
         self.explore_weight = explore_weight
+        # --potential-shaping: running totals of the shaped components (per robot, and for the team) before this step
+        self.potential_shaping = potential_shaping
+        self._cum_ind = [np.zeros(3) for _ in range(n_agents)]  # prior, count, room (divided by sem_norm)
+        self._cum_team = np.zeros(4)  # prior, count, room, frontier
         self.aux_labels = aux_labels  # store the objects of every node's true room in the transitions (auxiliary loss)
         self.agents = [Agent(i, n_agents, self.env, fov, sensor_range, device, semantic_fusion=semantic_fusion) for i in range(n_agents)]
         for i, a in enumerate(self.agents):
@@ -253,7 +257,7 @@ class Episode:
             reward_parts = [None] * self.n_agents
             if self.e2e:
                 rewards, reward_parts = self._e2e_rewards(info, d_before, known_targets, newly_seen, newly_reached,
-                                                          team_relevance, all_known)
+                                                          team_relevance, all_known, done)
             else:
                 team = (R_STEP + W_EXPLORE * env.team_frontier_reward()
                         + W_SEMANTIC_TEAM * team_relevance / self.sem_norm
@@ -308,11 +312,13 @@ class Episode:
             return (d_before - d_after) / NODE_RESOLUTION
         return 0.0
 
-    def _e2e_rewards(self, info, d_before, known_targets, newly_seen, newly_reached, team_novel, all_known=False):
+    def _e2e_rewards(self, info, d_before, known_targets, newly_seen, newly_reached, team_novel, all_known=False, terminal=False):
         """--e2e rewards. The terms that train.py re-weights later (buffer.blend_reward) are kept apart: the novel-area
         terms (prior-weighted sum and plain cell count, individual and team) and the unweighted MARVEL exploration
         terms; `rest` is everything else. Once every remaining target has been seen, --explore-off-when-known zeroes
         all of them, so only the step penalty, the seen/reached bonuses and the progress towards the target remain."""
+        if self.potential_shaping:
+            return self._shaped_rewards(info, d_before, known_targets, newly_seen, newly_reached, team_novel, terminal)
         team_prior, team_count, team_room = team_novel
         off = self.explore_off_when_known and all_known
         rest_team = (R_STEP + R_TARGET_SEEN * len(newly_seen) + self.target_reward * len(newly_reached))
@@ -329,6 +335,34 @@ class Episode:
                      float(inf['explore_reward'] + team_explore)]
             parts.append(p)
             rewards.append(float(blend_reward(p, self.prior_weight, self.explore_weight)))
+        return rewards, parts
+
+    def _shaped_rewards(self, info, d_before, known_targets, newly_seen, newly_reached, team_novel, terminal):
+        """--potential-shaping. Every novel-area, room and team frontier term c becomes F = gamma * c' - c (c = running total
+        in the episode, before / after this step), and -c on the last step of a successful episode (Phi(terminal) = 0; a
+        timeout is not terminal). The discounted sum of F over an episode is then 0, so the terms add no preference between
+        episodes. The parts keep the layout of blend_reward, so the prior re-weighting at sampling stays exact (F is linear)."""
+        norm = self.sem_norm
+        team_inc = np.array([team_novel[0] / norm, team_novel[1] / norm, team_novel[2] / norm,
+                             self.env.team_frontier_reward()])
+
+        def shaped(before, inc):
+            return -before if terminal else GAMMA * (before + inc) - before
+
+        team_f = shaped(self._cum_team, team_inc)  # prior, count, room, frontier
+        rest_team = R_STEP + R_TARGET_SEEN * len(newly_seen) + self.target_reward * len(newly_reached)
+        rewards, parts = [], []
+        for i, (a, inf, db) in enumerate(zip(self.agents, info, d_before)):
+            ind_inc = np.array([inf['novel_prior'], inf['novel_count'], inf['novel_room']]) / norm
+            ind_f = shaped(self._cum_ind[i], ind_inc)
+            room = self.room_weight * (ind_f[2] + W_SEMANTIC_TEAM / W_SEMANTIC_IND * team_f[2])
+            rest = (rest_team + W_PROGRESS * self._progress(a, known_targets, db)
+                    + W_EXPLORE_IND_POTENTIAL * inf['explore_reward'] + W_FRONTIER_POTENTIAL * team_f[3] + room)
+            p = [float(rest), float(ind_f[0]), float(ind_f[1]), float(team_f[0]), float(team_f[1]), 0.0]
+            self._cum_ind[i] = self._cum_ind[i] + ind_inc
+            parts.append(p)
+            rewards.append(float(blend_reward(p, self.prior_weight, self.explore_weight)))
+        self._cum_team = self._cum_team + team_inc
         return rewards, parts
 
     def _flush_messages(self, step):

@@ -160,7 +160,17 @@ the house was worth more than the +20 that ends the episode. The fixes are
 | `--resume-from PATH` | start a new run (`--run-name`) from that checkpoint, same checks as `--resume`; the reward flags are not checked, changing the reward is the point |
 
 The unweighted exploration terms are a sixth reward ingredient, so `Reward/explore_weight` in TensorBoard follows the schedule and
-the buffer re-weights them at sampling time like the prior. `--aux-weight W` adds an
+the buffer re-weights them at sampling time like the prior.
+
+`--potential-shaping` (`--e2e` only, not with `--explore-off-when-known`) replaces the novel-area, room and team frontier terms by
+potential-based shaping (Ng, Harada, Russell 1999): with `Phi` the running total of each term in the episode, the reward is
+`F = gamma * Phi(s') - Phi(s)`, and `-Phi(s)` on the last step of a successful episode (`Phi(terminal) = 0`; a timeout is not
+terminal). The discounted sum of `F` over an episode is 0, so these terms cannot change the optimal policy whatever their
+weights, and the prior re-weighting at sampling stays exact (`F` is linear in the terms). What is left is not a potential: the step
+penalty, seen/reached bonuses, progress, and MARVEL's individual term (it depends on the action) at weight
+`W_EXPLORE_IND_POTENTIAL = 0.2`. That weight must stay below `-R_STEP / max(explore_reward) = 0.5 / 2 = 0.25`, so that no step has
+a positive non-potential reward without real progress. The team frontier term keeps its place at `W_FRONTIER_POTENTIAL = 0.5`
+(shaped). The flag is stored in the checkpoint and `--resume` refuses a mismatch. `--aux-weight W` adds an
 auxiliary loss to the policy: a head on the node embeddings predicts which object categories are in each node's true room
 (binary cross-entropy over the real nodes, ground truth used in training only; `Losses/aux_bce`, `Losses/aux_acc` in TensorBoard).
 
