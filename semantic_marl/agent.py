@@ -15,8 +15,8 @@ import warnings
 import numpy as np
 import torch
 
-from config import (CELL_SIZE, FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, SEMANTIC_FUSION,
-                    SUCCESS_DISTANCE, USE_PRIOR_FEATURES, USE_ROOM_FEATURES, updating_map_size)
+from config import (CELL_SIZE, FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, OBJ_FEATURE_RADIUS, SEMANTIC_FUSION,
+                    SUCCESS_DISTANCE, USE_E2E_FEATURES, USE_PRIOR_FEATURES, USE_ROOM_FEATURES, updating_map_size)
 from semantic_marl.belief import LocalBelief, Packet
 from semantic_marl.comm import Message
 from semantic_marl.node_manager import NodeManager, best_angle_from_distribution
@@ -25,16 +25,21 @@ from semantic_marl.utils import MapInfo, check_collision_batch, coords_key, fron
 
 BASE_FEATURES = 6  # MARVEL: dx, dy, utility, guidepost, occupancy, best heading
 SEMANTIC_FEATURES = 3  # semantic utility, room relevance, goal flag
-NODE_INPUT_DIM = BASE_FEATURES + SEMANTIC_FEATURES + N_ROOM_TYPES + N_OBJECTS + 1
+LEGACY_INPUT_DIM = BASE_FEATURES + SEMANTIC_FEATURES + N_ROOM_TYPES + N_OBJECTS + 1  # 30
+E2E_FEATURES = (N_ROOM_TYPES + 1) + N_OBJECTS  # frontier cells per room type (+ unknown), object categories seen nearby
+# --e2e appends columns, it never moves one: every old index stays valid and old checkpoints (30 columns) still load
+NODE_INPUT_DIM = LEGACY_INPUT_DIM + (E2E_FEATURES if USE_E2E_FEATURES else 0)
 # column layout, also used by the privileged critic observation and the baselines
 COL = {'dx': 0, 'dy': 1, 'utility': 2, 'guidepost': 3, 'occupancy': 4, 'best_angle': 5, 'sem_utility': 6,
        'relevance': 7, 'goal': 8, 'room': slice(9, 9 + N_ROOM_TYPES),
-       'targets': slice(9 + N_ROOM_TYPES, 9 + N_ROOM_TYPES + N_OBJECTS), 'target_known': NODE_INPUT_DIM - 1}
+       'targets': slice(9 + N_ROOM_TYPES, 9 + N_ROOM_TYPES + N_OBJECTS), 'target_known': LEGACY_INPUT_DIM - 1,
+       'frontier_rooms': slice(LEGACY_INPUT_DIM, LEGACY_INPUT_DIM + N_ROOM_TYPES + 1),  # --e2e only
+       'objects_seen': slice(LEGACY_INPUT_DIM + N_ROOM_TYPES + 1, LEGACY_INPUT_DIM + E2E_FEATURES)}  # --e2e only
 
 
 def feature_flags():
     """Ablation switches that change the meaning of the node features (stored in checkpoints)."""
-    return {'use_prior': bool(USE_PRIOR_FEATURES), 'use_room': bool(USE_ROOM_FEATURES)}
+    return {'use_prior': bool(USE_PRIOR_FEATURES), 'use_room': bool(USE_ROOM_FEATURES), 'e2e': bool(USE_E2E_FEATURES)}
 
 
 def check_feature_flags(ckpt, path, zeroed=()):
@@ -45,6 +50,7 @@ def check_feature_flags(ckpt, path, zeroed=()):
     if saved is None:
         warnings.warn(f'{path} has no feature_flags, cannot check that USE_PRIOR_FEATURES / USE_ROOM_FEATURES match')
         return
+    saved = {'e2e': False, **saved}  # checkpoints older than the e2e flag were trained without it
     expected = {k: bool(v) and k.replace('use_', '') not in zeroed for k, v in saved.items()}
     if expected != feature_flags():
         raise ValueError(f'{path} was trained with {saved} (test-time zeroed: {list(zeroed)}) but config.py has {feature_flags()}')
@@ -236,9 +242,12 @@ class Agent:
         x[:, COL['guidepost']] = guidepost
         x[:, COL['occupancy']] = occupancy
         x[:, COL['best_angle']] = best_angle / 360
-        if USE_PRIOR_FEATURES:
+        if USE_PRIOR_FEATURES and not USE_E2E_FEATURES:
             x[:, COL['sem_utility']] = sem_utility / self.utility_norm
             x[:, COL['relevance']] = relevance
+        if USE_E2E_FEATURES:  # raw observations only: what the robot saw, no hand-written table
+            x[:, COL['frontier_rooms']] = self.frontier_room_counts(nodes) / self.utility_norm
+            x[:, COL['objects_seen']] = self.objects_seen_near(coords)
         x[:, COL['goal']] = goal
         if USE_ROOM_FEATURES:
             known = room >= 0
@@ -281,6 +290,34 @@ class Agent:
                     types = np.where(types >= 0, room_map[types], types)
                 sem_utility[i] = relevance(types, targets).sum()
         return sem_utility
+
+    def frontier_room_counts(self, nodes):
+        """(n, N_ROOM_TYPES + 1): frontier cells observable from every node, counted per room type of the cell as
+        this robot knows it; the last column holds cells of unknown type. Rows sum to the node's frontier count."""
+        counts = np.zeros((len(nodes), N_ROOM_TYPES + 1), dtype=np.float32)
+        sizes = [len(nd.observable_frontiers) for nd in nodes]
+        if sum(sizes) == 0:
+            return counts
+        frontier_coords = np.array([f for nd in nodes for f in nd.observable_frontiers])
+        cells = get_cell_position_from_coords(frontier_coords, self.belief.map_info).reshape(-1, 2)
+        types = self.belief.room[cells[:, 1], cells[:, 0]].astype(int)
+        types[types < 0] = N_ROOM_TYPES
+        np.add.at(counts, (np.repeat(np.arange(len(nodes)), sizes), types), 1)
+        return counts
+
+    def objects_seen_near(self, coords):
+        """(n, N_OBJECTS): 1 where this robot has observed a cell of that object category within OBJ_FEATURE_RADIUS
+        of the node. Reads the robot's own belief only."""
+        seen = np.zeros((len(coords), N_OBJECTS), dtype=np.float32)
+        ys, xs = np.nonzero(self.belief.obj > 0)
+        if len(ys) == 0:
+            return seen
+        info = self.belief.map_info
+        cells = np.stack((xs * CELL_SIZE + info.map_origin_x, ys * CELL_SIZE + info.map_origin_y), axis=1)
+        onehot = np.zeros((len(ys), N_OBJECTS), dtype=np.float32)
+        onehot[np.arange(len(ys)), self.belief.obj[ys, xs].astype(int) - 1] = 1
+        within = (((coords[:, None, :] - cells[None, :, :]) ** 2).sum(axis=2) <= OBJ_FEATURE_RADIUS ** 2).astype(np.float32)
+        return (within @ onehot > 0).astype(np.float32)
 
     def _goal_flags(self, coords, targets):
         goal = np.zeros(len(coords), dtype=np.float32)

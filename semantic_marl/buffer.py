@@ -12,13 +12,27 @@ from collections import deque
 import numpy as np
 import torch
 
-from config import CRITIC_CHUNKS, K_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES
+from config import CRITIC_CHUNKS, K_SIZE, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, W_SEMANTIC_IND, W_SEMANTIC_TEAM
+from semantic_marl.semantics import N_OBJECTS, NOVEL_CELL_CONSTANT
 
 OBS_KEYS = ['node_inputs', 'node_padding_mask', 'edge_mask', 'current_index', 'current_edge', 'edge_padding_mask',
             'frontier_distribution', 'heading_visited', 'neighbor_best_headings']
 
 
-def compress_obs(obs):
+def blend_reward(parts, prior_weight):
+    """Reward of an --e2e transition for a given weight of the hand-written prior (1 = prior only, 0 = constant).
+    parts = [rest, individual prior sum, individual cell count, team prior sum, team cell count], the last four already
+    divided by the episode's sem_norm: the novel-area terms of the reward before the prior weighting.
+    Works on a vector of 5 or an array (b, 5)."""
+    parts = np.asarray(parts, dtype=np.float64)
+    rest, ind_prior, ind_count, team_prior, team_count = (parts[..., i] for i in range(5))
+    w, c = prior_weight, NOVEL_CELL_CONSTANT
+    return (rest + W_SEMANTIC_IND * (w * ind_prior + (1 - w) * c * ind_count)
+            + W_SEMANTIC_TEAM * (w * team_prior + (1 - w) * c * team_count))
+
+
+def compress_obs(obs, aux_labels=None):
+    """aux_labels: optional (n, N_OBJECTS) bool, the objects in the ground-truth room of every node (auxiliary loss)."""
     n = obs['node_inputs'].shape[0]
     out = {
         'n': n,
@@ -32,6 +46,8 @@ def compress_obs(obs):
     }
     if 'neighbor_best_headings' in obs:
         out['neighbor_best_headings'] = obs['neighbor_best_headings'].astype(bool)
+    if aux_labels is not None:
+        out['aux_labels'] = np.packbits(aux_labels.astype(bool), axis=1)
     return out
 
 
@@ -90,12 +106,16 @@ class ReplayBuffer:
     def extend(self, transitions):
         self.data.extend(transitions)
 
-    def sample(self, batch_size, device, use_gt_critic, use_agent_decoder, chunks=CRITIC_CHUNKS):
+    def sample(self, batch_size, device, use_gt_critic, use_agent_decoder, chunks=CRITIC_CHUNKS, extras=False,
+               prior_weight=None):
         """Returns obs, next_obs, state, next_state, action, reward, done.
 
         `state` / `next_state` are `(chunks, inverse)`: critic inputs sorted by graph size and padded per
         chunk (graphs differ a lot in size, so one padded tensor wastes compute). Run a critic with
         train.run_critic, which concatenates the chunk outputs and restores the batch order.
+        prior_weight: --e2e only, recompute every reward with this weight of the hand-written prior (blend_reward)
+        instead of the one it was collected with.
+        extras: append a dict with 'aux_labels' (b, n_max, N_OBJECTS) float, same padding as obs.
         """
         batch = random.sample(self.data, batch_size)
         obs = collate_observations([tr['obs'] for tr in batch], device, compressed=True)
@@ -111,9 +131,19 @@ class ReplayBuffer:
             next_state = self._critic_chunks(batch, 'next_obs', None, ('next_agent_idx', 'next_agent_next_idx'),
                                              chunks, device, use_agent_decoder)
         action = torch.tensor([tr['action'] for tr in batch], dtype=torch.long, device=device).view(-1, 1, 1)
-        reward = torch.tensor([tr['reward'] for tr in batch], dtype=torch.float32, device=device).view(-1, 1, 1)
+        if prior_weight is None:
+            rewards = [tr['reward'] for tr in batch]
+        else:
+            rewards = blend_reward(np.array([tr['reward_parts'] for tr in batch]), prior_weight)
+        reward = torch.tensor(rewards, dtype=torch.float32, device=device).view(-1, 1, 1)
         done = torch.tensor([tr['done'] for tr in batch], dtype=torch.float32, device=device).view(-1, 1, 1)
-        return obs, next_obs, state, next_state, action, reward, done
+        if not extras:
+            return obs, next_obs, state, next_state, action, reward, done
+        labels = np.zeros((batch_size, obs[0].shape[1], N_OBJECTS), dtype=np.float32)
+        for i, tr in enumerate(batch):
+            n = tr['obs']['n']
+            labels[i, :n] = np.unpackbits(tr['obs']['aux_labels'], axis=1, count=N_OBJECTS)
+        return obs, next_obs, state, next_state, action, reward, done, {'aux_labels': torch.from_numpy(labels).to(device)}
 
     @staticmethod
     def _critic_chunks(batch, key, headings_key, agent_keys, chunks, device, use_agent_decoder):

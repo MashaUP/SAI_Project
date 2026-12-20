@@ -1,0 +1,142 @@
+# Plan: end-to-end semantics (branch `feat/end-to-end-semantics`)
+
+Status: implemented (see Deviations at the end). Nothing here changes the existing runs: the new
+observation is behind a flag, and with the flag off every file behaves exactly as on `main`.
+
+## Why
+
+Today two node features are computed from the hand-written table `OBJECT_ROOM_PRIOR`
+(`relevance` = P(target | room of the node), `sem_utility` = frontier cells weighted by that
+prior), and the novel-area reward is weighted by it too. The diagnostics and the `expected`
+planner show two problems with that: the prior gives corridors and unknown space the same weight
+as a room of the wrong type (0), and it is knowledge we hand to the network instead of letting it
+learn. Goal: the policy sees only what the robot observes, and learns the room-object relations
+from experience, helped by an auxiliary loss that uses the simulator's ground truth during
+training only (CTDE).
+
+## The MDP does not change
+
+State, actions, transition and the success rule stay as they are. What changes is:
+
+1. the observation function (what the network is given),
+2. the reward (no prior inside),
+3. the training loss (one auxiliary term).
+
+## 1. Observation (flag `--e2e`, env var `SEMMARL_E2E`, stored in the checkpoint)
+
+| columns | name | change |
+|---|---|---|
+| 0-5 | dx, dy, utility, guidepost, occupancy, best_angle | unchanged (MARVEL) |
+| 6-7 | sem_utility, relevance | always 0 with `--e2e` (hand-written prior) |
+| 8 | goal | unchanged |
+| 9-15 | room one-hot | unchanged |
+| 16-28 | target one-hot | unchanged |
+| 29 | target_known | unchanged (index fixed at 29, no longer `NODE_INPUT_DIM - 1`) |
+| 30-37 | **frontier_rooms** (new) | frontier cells observable from the node, counted per room type of the cell: 7 types + unknown, divided by `utility_norm` like `utility` |
+| 38-50 | **objects_seen** (new) | 1 for every object category the robot has observed within `OBJ_FEATURE_RADIUS` of the node (default 4 m = one node spacing) |
+
+Appending the new columns keeps every old index valid. `NODE_INPUT_DIM` becomes 30 without the
+flag (old checkpoints load) and 51 with it. Raw counts and flags only, no probabilities.
+
+Code: `agent.py` (`COL`, `NODE_INPUT_DIM`, `build_observation`, a vectorised helper for each new
+group reading `self.belief.room` / `self.belief.obj`), `config.py` (`USE_E2E_FEATURES`,
+`OBJ_FEATURE_RADIUS`), `feature_flags` / `check_feature_flags` (new key `e2e`),
+`evaluate.py` (applies the flag stored in the checkpoint, as for the other flags).
+
+Critic (`privileged.py`): the same columns, filled with ground truth where it is privileged.
+`relevance` stays 0 with `--e2e`; `objects_seen` of every node holds the objects actually in its
+room (privileged, allowed under CTDE); `frontier_rooms` of unexplored ground-truth nodes is 0 as
+`utility` is today. The explored flag stays the last column.
+
+## 2. Reward: prior as a teacher, annealed to zero
+
+The prior may help early in training, when the network knows nothing, but it must not define the
+final objective. With `--e2e` each novel free cell is worth
+
+    w(e) * relevance_with_unknown(room, target) + (1 - w(e)) * NOVEL_CELL_CONSTANT
+
+where `w(e)` falls linearly from 1 to 0 over the first `PRIOR_REWARD_ANNEAL` episodes (flag
+`--prior-anneal N`, default 4,000) and stays 0 afterwards. Notes:
+
+- `relevance_with_unknown`, not `relevance_of_room_types`: the old prior gives corridors and unknown
+  space 0, the same as a room of the wrong type, and would teach that mistake.
+- Replay buffer: SAC reuses old transitions. Each transition stores the two ingredients (novel
+  area weighted by the prior, plain novel area) for the individual and the team terms, and the
+  reward is recomputed with the current `w(e)` when the batch is sampled, so the critic never mixes
+  rewards made with different weights.
+- At `w = 0` no number from the table reaches the agent (today's no-prior ablation still uses
+  `mean_relevance(targets)`, an average of the table; `NOVEL_CELL_CONSTANT` replaces it).
+- Exploration, step penalty, target seen and target reached are unchanged.
+
+## 3. Auxiliary loss (flag `--aux-weight`, default 0)
+
+A small head on the policy's node embeddings (after the graph encoder) predicts, for every node,
+which object categories are in that node's room: 13 logits, binary cross-entropy against the
+ground truth, masked to real (non-padded) nodes, added to the policy loss with weight
+`AUX_LOSS_WEIGHT`. The gradient reaches the shared encoder, so the policy's node embeddings learn
+the room-object relations from every observed room, not only from the rare episodes where the
+target is reached.
+
+- Labels: per node, multi-hot of the categories present in the ground-truth room of the node
+  cell (`env.semantics.room_id` + `instances`). Built in `rollout.py` (ground truth is allowed
+  there), stored in the transition next to `obs`, compressed like the other per-node arrays.
+- The head is used only in training: `PolicyNet.forward` is unchanged, a separate method returns
+  the logits. Checkpoints keep the head's weights; evaluation ignores them.
+- TensorBoard: `Losses/aux_bce`, plus the aux accuracy, to see whether it learns at all.
+
+## 4. Training (Colab T4)
+
+- Sensor range 5 m (`--sensor-range 5`): at 10 m even the best hand-made planner gains nothing
+  from semantics, so there is nothing to learn.
+- More episodes: the 4,000-episode runs still had a falling entropy. Target 8,000, decided on the
+  curves (`Losses/Entropy`, `Perf/steps`).
+- Budget: Colab has 2 vCPUs and the rollouts limit the rate. At 10 m we measured about 200-400
+  episodes/h; at 5 m episodes are about twice as long, so roughly 100-200 episodes/h, i.e. 40-80 h
+  and 70-140 compute units for 8,000 episodes. 200 units a month fit about one such run. First a
+  20-minute measuring run at 5 m (about 0.5 units) with `scripts/colab_train.ipynb`.
+
+| run | command (on top of `--sensor-range 5`) | question |
+|---|---|---|
+| C (main) | `--e2e --aux-weight W --prior-anneal 4000 --episodes 8000` | does the end-to-end policy reach the hand-written prior? |
+| D (if units allow) | `--no-prior --no-room --episodes 8000` | reference without semantics at 5 m |
+| baselines | `evaluate.py --planners nearest utility semantic expected --sensor-range 5` | what a hand-made rule gains (CPU only) |
+
+Ablations of the single ingredients (no aux loss, no annealing) only if there is time.
+
+Evaluation: every setting of `eval_suite.py` at 5 m, per target category (toilet, sink, sofa, bed
+first: the categories where `expected` beats `utility`), learning curves on TensorBoard, and the
+aux head inspected (predicted objects per room type, against `OBJECT_ROOM_PRIOR`).
+
+## 5. Tests
+
+- With the flag off: observation identical to `main` (column values and size), old checkpoint loads.
+- With the flag on: size 51, columns 6-7 zero, `frontier_rooms` sums to the node's frontier count,
+  `objects_seen` matches a hand-built belief, no ground truth read (decentralization).
+- `check_feature_flags` refuses an `e2e` mismatch.
+- Aux labels match the ground-truth room contents; the aux loss decreases on a tiny overfit batch.
+- Reward recomputed at sampling time equals the reward of the episode for the same `w`, and equals
+  the constant-weight reward at `w = 0`.
+- Privileged observation: node order unchanged, explored flag last.
+- Smoke test with `--e2e --aux-weight 1 --prior-anneal 2`.
+
+## 6. Decisions
+
+Taken: `objects_seen` within 4 m of the node; prior in the reward annealed to zero; training on
+Colab, after a measuring run.
+
+Open:
+1. `AUX_LOSS_WEIGHT`: start at 1.0 and check that the policy loss is not dominated.
+2. `PRIOR_REWARD_ANNEAL` length (4,000 proposed) and `NOVEL_CELL_CONSTANT` (the mean relevance
+   over all targets, so the reward keeps its size).
+3. Episodes: 8,000 or stop on a plateau.
+
+
+## Deviations from the plan (as implemented)
+
+- `PolicyNet(..., aux_objects=0)`: the auxiliary head exists only when `--aux-weight > 0`, so checkpoints trained
+  without it have exactly the old weights. Evaluation builds the head when the checkpoint has `aux_head.*` keys.
+- The aux labels and the reward ingredients are stored in the transitions only when needed (`aux_labels` in the compressed
+  `obs`, `reward_parts` with `--e2e`). `ReplayBuffer.sample(extras=..., prior_weight=...)` returns the labels and re-weights the reward.
+- `sac_update` returns two more values (aux BCE, aux accuracy) when `aux_weight > 0`, nine otherwise.
+- `--resume` refuses a different `--aux-weight`, and a different `--prior-anneal` with `--e2e`; the flag itself is checked with the feature flags.
+- Not touched: `scripts/diagnose_semantics.py` groups do not list the two new column groups yet.

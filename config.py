@@ -83,6 +83,12 @@ OBJECT_SIZE_RANGE = (2, 3)  # object footprint side in cells (0.8 m to 1.2 m)
 USE_ROOM_FEATURES = _env_flag('SEMMARL_USE_ROOM', True)  # one-hot room type of every node
 USE_PRIOR_FEATURES = _env_flag('SEMMARL_USE_PRIOR', True)  # room/target co-occurrence prior (relevance and semantic utility)
 
+# End-to-end semantics (docs/end_to_end_semantics_plan.md). `train.py --e2e` replaces the hand-written prior features
+# (columns sem_utility, relevance: zero) with raw observations the network learns from: frontier cells per room type
+# and the object categories seen near the node. Off: observation, reward and checkpoints are exactly the old ones.
+USE_E2E_FEATURES = _env_flag('SEMMARL_E2E', False)
+OBJ_FEATURE_RADIUS = 4.0  # meters, "objects seen near a node" (one node spacing)
+
 # --------------------------------------------------------------------------------------
 # Communication model (NEW). Defaults = ideal channel, as asked for the first phase.
 # --------------------------------------------------------------------------------------
@@ -110,6 +116,12 @@ W_SEMANTIC_TEAM = 0.5  # team, relevance-weighted novel area seen by the whole t
 R_TARGET_SEEN = 5.0  # team, first time a remaining target enters the team knowledge
 R_TARGET_REACHED = 20.0  # team, a target is reached (episode ends when all are reached)
 W_PROGRESS = 0.5  # individual, graph distance reduction towards a known target (per node spacing, 4 m)
+# --e2e only: the novel-area weight is w * relevance_with_unknown(room) + (1 - w) * NOVEL_CELL_CONSTANT, with w falling
+# linearly from 1 to 0 over the first PRIOR_REWARD_ANNEAL episodes (train.py --prior-anneal): the prior is a teacher, not the goal
+PRIOR_REWARD_ANNEAL = 4000
+# Auxiliary loss on the policy's node embeddings (train.py --aux-weight): predict the object categories in each node's
+# ground-truth room, so the encoder learns room-object relations from every observed room (ground truth used in training only)
+AUX_LOSS_WEIGHT = 0.0
 
 # --------------------------------------------------------------------------------------
 # Training (SAC with centralized privileged critic, as MARVEL)

@@ -28,10 +28,13 @@ if '--no-prior' in sys.argv:
     os.environ['SEMMARL_USE_PRIOR'] = '0'
 if '--no-room' in sys.argv:
     os.environ['SEMMARL_USE_ROOM'] = '0'
+if '--e2e' in sys.argv:
+    os.environ['SEMMARL_E2E'] = '1'
 
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.optim as optim
 
 import config as C
@@ -40,6 +43,7 @@ from semantic_marl.buffer import ReplayBuffer
 from semantic_marl.model import PolicyNet, QNet
 from semantic_marl.planners import PolicyPlanner
 from semantic_marl.rollout import Episode
+from semantic_marl.semantics import N_OBJECTS
 
 METRICS = ['success', 'spl', 'steps', 'makespan_dist', 'explored_rate', 'first_seen_step']
 
@@ -68,6 +72,13 @@ def parse_args():
     p.add_argument('--resume', action='store_true', default=C.LOAD_MODEL)
     p.add_argument('--no-prior', action='store_true', help='ablation E2a: zero the room/target prior features (USE_PRIOR_FEATURES = False)')
     p.add_argument('--no-room', action='store_true', help='ablation E2b, with --no-prior: zero the room one-hot (USE_ROOM_FEATURES = False)')
+    p.add_argument('--e2e', action='store_true',
+                   help='end-to-end semantics: raw observations (frontier cells per room type, objects seen) instead of the '
+                        'hand-written prior features; novel-area reward with the prior annealed away (--prior-anneal)')
+    p.add_argument('--prior-anneal', type=int, default=C.PRIOR_REWARD_ANNEAL,
+                   help='--e2e: episodes over which the prior weight in the novel-area reward falls from 1 to 0')
+    p.add_argument('--aux-weight', type=float, default=C.AUX_LOSS_WEIGHT,
+                   help='weight of the auxiliary loss: predict the object categories in the true room of every node (0 = off)')
     p.add_argument('--gpu-mem-fraction', type=float, default=C.GPU_MEMORY_FRACTION,
                    help='cap on the share of GPU memory PyTorch may use, e.g. 0.8 on an 8 GB laptop GPU under Windows')
     p.add_argument('--train-algo', type=int, default=C.TRAIN_ALGO, choices=[0, 1, 2, 3],
@@ -91,7 +102,8 @@ def episode_kwargs(args):
     return dict(n_agents=args.n_agents, fov=args.fov, sensor_range=args.sensor_range, n_targets=args.targets,
                 comm_range=args.comm_range, comm_drop=args.comm_drop, comm_delay=args.comm_delay,
                 room_noise=args.room_noise, obj_fn=args.obj_fn, obj_fp=args.obj_fp,
-                semantic_fusion=C.SEMANTIC_FUSION and not args.no_fusion, max_steps=args.max_steps)
+                semantic_fusion=C.SEMANTIC_FUSION and not args.no_fusion, max_steps=args.max_steps,
+                aux_labels=args.aux_weight > 0)
 
 
 def map_list(directory):
@@ -125,7 +137,8 @@ class Runner:
         self.map_order = map_order(seed, len(maps))
         self.gif_dir = gif_dir
         self.device = torch.device(device)
-        self.net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN).to(self.device)
+        aux_objects = N_OBJECTS if kwargs.get('aux_labels') else 0  # the learner's weights include the auxiliary head
+        self.net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, aux_objects).to(self.device)
         self.net.eval()
 
     def job(self, weights, episode_number):
@@ -149,21 +162,44 @@ def run_critic(q, state):
     return torch.cat([q(*c) for c in chunks])[inverse]
 
 
-def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target):
+def prior_weight(episode, anneal):
+    """--e2e: weight of the hand-written prior in the novel-area reward, 1 at the start, 0 after `anneal` episodes."""
+    return max(0.0, 1.0 - episode / anneal) if anneal > 0 else 0.0
+
+
+def aux_terms(logits, labels, padding_mask):
+    """Auxiliary loss on the policy's node embeddings: binary cross-entropy and accuracy over the real nodes only
+    (padding_mask: 1 = padded, shape (b, 1, n))."""
+    real = (~padding_mask.squeeze(1)).unsqueeze(-1).float()
+    count = real.sum() * logits.shape[-1]
+    bce = (F.binary_cross_entropy_with_logits(logits, labels, reduction='none') * real).sum() / count
+    accuracy = (((logits > 0).float() == labels).float() * real).sum() / count
+    return bce, accuracy
+
+
+def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target, aux_weight=0.0):
     """One discrete-SAC step on a replay batch. `opts` = (policy, q1, q2, alpha) optimizers.
-    Returns the values logged to TensorBoard."""
+    aux_weight > 0: the batch carries 'aux_labels' (ReplayBuffer.sample(extras=True)) and the policy loss gets the
+    auxiliary term. Returns the values logged to TensorBoard (two more with the auxiliary loss)."""
     policy_opt, q1_opt, q2_opt, alpha_opt = opts
-    obs, next_obs, state, next_state, action, reward, done = batch
+    obs, next_obs, state, next_state, action, reward, done, *extra = batch
 
     # One forward serves the policy loss (detached) and both critic losses: no critic parameter changes
     # between the two uses, so the old second forward gave exactly the same values.
     q1_out, q2_out = run_critic(q1, state), run_critic(q2, state)
     q_values = torch.min(q1_out, q2_out).detach()
-    logp = policy(*obs)
+    if aux_weight > 0:
+        logp, aux_logits = policy.forward_with_aux(*obs)
+    else:
+        logp = policy(*obs)
     alpha = log_alpha.exp().detach()
     policy_loss = torch.sum(logp.exp().unsqueeze(2) * (alpha * logp.unsqueeze(2) - q_values), dim=1).mean()
+    total_loss = policy_loss
+    if aux_weight > 0:
+        aux_bce, aux_accuracy = aux_terms(aux_logits, extra[0]['aux_labels'], obs[1])
+        total_loss = policy_loss + aux_weight * aux_bce
     policy_opt.zero_grad()
-    policy_loss.backward()
+    total_loss.backward()
     policy_grad = torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=100)
     policy_opt.step()
 
@@ -191,8 +227,11 @@ def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, ent
     alpha_loss.backward()
     alpha_opt.step()
 
-    return [reward.mean().item(), value_next.mean().item(), policy_loss.item(), q1_loss.item(), -entropy.mean().item(),
-            policy_grad.item(), q_grad.item(), log_alpha.item(), alpha_loss.item()]
+    stats = [reward.mean().item(), value_next.mean().item(), policy_loss.item(), q1_loss.item(), -entropy.mean().item(),
+             policy_grad.item(), q_grad.item(), log_alpha.item(), alpha_loss.item()]
+    if aux_weight > 0:
+        stats += [aux_bce.item(), aux_accuracy.item()]
+    return stats
 
 
 def guarded_update(sample, update, tries=3):
@@ -240,10 +279,12 @@ def main():
         print(f'GPU memory capped at {args.gpu_mem_fraction:.0%} of {torch.cuda.get_device_properties(gpu_index).total_memory / 2**30:.1f} GB')
     print(f'Learner on {device}. Node features: {NODE_INPUT_DIM}. Agents: {args.n_agents}. '
           f'Feature flags: {feature_flags()}. TRAIN_ALGO: {args.train_algo}. Seed: {args.seed}.')
+    if args.e2e or args.aux_weight > 0:
+        print(f'e2e {args.e2e}: prior weight in the reward falls to 0 over {args.prior_anneal} episodes. Aux loss weight: {args.aux_weight}')
 
     use_gt = args.train_algo in (2, 3)
     use_agents = args.train_algo in (1, 3)
-    policy = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN).to(device)
+    policy = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, N_OBJECTS if args.aux_weight > 0 else 0).to(device)
     q1 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, args.train_algo).to(device)
     q2 = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, args.train_algo).to(device)
     q1_target = QNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, args.train_algo).to(device)
@@ -266,6 +307,12 @@ def main():
         if ckpt.get('seed', 0) != args.seed:  # checkpoints older than this key were all seed 0
             raise ValueError(f"{model_dir}/checkpoint.pth was trained with --seed {ckpt.get('seed', 0)}, "
                              f'not {args.seed}: use the same --seed or another --run-name')
+        for key, value in (('aux_weight', args.aux_weight), ('prior_anneal', args.prior_anneal if args.e2e else None)):
+            if value is not None and key in ckpt and ckpt[key] != value:  # the e2e flag itself is checked with the feature flags
+                raise ValueError(f"{model_dir}/checkpoint.pth was trained with {key} {ckpt[key]}, not {value}: "
+                                 f'use the same value or another --run-name')
+        if args.aux_weight > 0 and ckpt.get('aux_weight', 0.0) == 0:
+            raise ValueError(f'{model_dir}/checkpoint.pth was trained without the auxiliary loss: use another --run-name')
         policy.load_state_dict(ckpt['policy_model'])
         q1.load_state_dict(ckpt['q_net1_model'])
         q2.load_state_dict(ckpt['q_net2_model'])
@@ -296,7 +343,7 @@ def main():
     if args.workers > 0:
         import ray
         # pass the ablation switches explicitly: workers must build the same observations as the learner
-        env_vars = {k: os.environ[k] for k in ('SEMMARL_USE_PRIOR', 'SEMMARL_USE_ROOM') if k in os.environ}
+        env_vars = {k: os.environ[k] for k in ('SEMMARL_USE_PRIOR', 'SEMMARL_USE_ROOM', 'SEMMARL_E2E') if k in os.environ}
         ray.init(ignore_reinit_error=True, runtime_env={'env_vars': env_vars} if env_vars else None)
         RemoteRunner = ray.remote(num_cpus=1)(Runner)
         runners = [RemoteRunner.remote(i, kwargs, maps, gif_dir, seed=args.seed) for i in range(args.workers)]
@@ -348,8 +395,10 @@ def main():
                 for _ in range(C.UPDATES_PER_EPISODE):
                     t_update = time.time()
                     stats, dropped = guarded_update(
-                        lambda: buffer.sample(args.batch_size, device, use_gt, use_agents),
-                        lambda batch: sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target))
+                        lambda: buffer.sample(args.batch_size, device, use_gt, use_agents, extras=args.aux_weight > 0,
+                                              prior_weight=prior_weight(episode, args.prior_anneal) if args.e2e else None),
+                        lambda batch: sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target,
+                                                 args.aux_weight))
                     if dropped:
                         oom_drops += dropped
                         print(f'CUDA out of memory on a batch of large graphs: dropped {dropped} batch(es), {oom_drops} so far')
@@ -371,6 +420,10 @@ def main():
             if len(train_log) >= C.SUMMARY_WINDOW or (args.smoke and train_log):
                 names = ['Losses/Reward', 'Losses/Value', 'Losses/Policy', 'Losses/Q1', 'Losses/Entropy', 'Losses/PolicyGrad',
                          'Losses/QGrad', 'Losses/LogAlpha', 'Losses/AlphaLoss']
+                if args.aux_weight > 0:
+                    names += ['Losses/aux_bce', 'Losses/aux_acc']
+                if args.e2e:
+                    writer.add_scalar('Reward/prior_weight', prior_weight(episode, args.prior_anneal), episode)
                 for name, value in zip(names, np.nanmean(np.array(train_log), axis=0)):
                     writer.add_scalar(name, value, episode)
                 if update_times:
@@ -393,7 +446,8 @@ def main():
                         'log_alpha': log_alpha.detach().cpu(), 'policy_optimizer': policy_opt.state_dict(),
                         'q_net1_optimizer': q1_opt.state_dict(), 'q_net2_optimizer': q2_opt.state_dict(),
                         'log_alpha_optimizer': alpha_opt.state_dict(), 'episode': episode, 'node_input_dim': NODE_INPUT_DIM,
-                        'feature_flags': feature_flags(), 'train_algo': args.train_algo, 'seed': args.seed}
+                        'feature_flags': feature_flags(), 'train_algo': args.train_algo, 'seed': args.seed,
+                        'aux_weight': args.aux_weight, 'prior_anneal': args.prior_anneal}
                 save_checkpoint(ckpt, f'{model_dir}/checkpoint.pth')
                 print(f'saved checkpoint at episode {episode} ({updates} updates)')
     except KeyboardInterrupt:

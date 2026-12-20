@@ -359,3 +359,163 @@ def test_diagnostic_knockouts_change_only_the_chosen_inputs(observed_episode):
     assert np.allclose(renamed[known, COL['relevance']], relevance_of_room_types(new_t, agent.remaining_targets))
     assert np.array_equal(renamed[:, rest[~np.isin(rest, D.column_index(['room']))]],
                           obs['node_inputs'][:, rest[~np.isin(rest, D.column_index(['room']))]])
+
+
+# ---------------------------------------------------------------------------------------------- end-to-end semantics
+def _collected_episode(planner='nearest', n_agents=2, steps=5, **kwargs):
+    ep = Episode(TEST_MAP, make_planner(planner, rng=np.random.default_rng(0)), n_agents=n_agents, seed=2, max_steps=steps,
+                 collect=True, **kwargs)
+    return ep, ep.run()[1]
+
+
+def test_flags_off_keep_the_old_observation_layout():
+    from semantic_marl.agent import E2E_FEATURES, LEGACY_INPUT_DIM, feature_flags
+    assert NODE_INPUT_DIM == LEGACY_INPUT_DIM == 30 and E2E_FEATURES == 21
+    assert COL['target_known'] == 29 and COL['frontier_rooms'].start == 30 and COL['objects_seen'].stop == 51
+    assert feature_flags()['e2e'] is False
+
+
+def test_feature_flag_check_refuses_an_e2e_mismatch(monkeypatch):
+    import semantic_marl.agent as agent
+    old = {'feature_flags': {'use_prior': True, 'use_room': True}}  # trained before the flag existed: no e2e
+    agent.check_feature_flags(old, 'old.pth')
+    monkeypatch.setattr(agent, 'USE_E2E_FEATURES', True)
+    with pytest.raises(ValueError):
+        agent.check_feature_flags(old, 'old.pth')
+    e2e = {'feature_flags': {'use_prior': True, 'use_room': True, 'e2e': True}}
+    agent.check_feature_flags(e2e, 'e2e.pth')
+    monkeypatch.setattr(agent, 'USE_E2E_FEATURES', False)
+    with pytest.raises(ValueError):
+        agent.check_feature_flags(e2e, 'e2e.pth')
+
+
+E2E_SCRIPT = r'''
+import sys, numpy as np
+sys.path.insert(0, sys.argv[1])
+from semantic_marl.agent import COL, NODE_INPUT_DIM
+from semantic_marl.planners import make_planner
+from semantic_marl.privileged import build_privileged_observation
+from semantic_marl.rollout import Episode
+from semantic_marl.semantics import N_OBJECTS, N_ROOM_TYPES
+from semantic_marl.utils import get_cell_position_from_coords
+assert NODE_INPUT_DIM == 51, NODE_INPUT_DIM
+ep = Episode(sys.argv[2], make_planner('nearest', rng=np.random.default_rng(0)), n_agents=2, seed=2, max_steps=4)
+obs_aux = ep.map_round_and_observe(0)
+for step in range(3):
+    decisions = [ep.planner.act(a, o, x) for a, (o, x) in zip(ep.agents, obs_aux)]
+    finals, headings = ep.intent_round(step, decisions, obs_aux)
+    ep.execute(step, finals, headings)
+    obs_aux = ep.map_round_and_observe(step + 1)
+for a, (obs, aux) in zip(ep.agents, obs_aux):
+    x = obs['node_inputs']
+    assert x.shape[1] == 51
+    assert np.all(x[:, COL['sem_utility']] == 0) and np.all(x[:, COL['relevance']] == 0), 'the hand-written prior is off'
+    fr = x[:, COL['frontier_rooms']]
+    assert fr.shape[1] == N_ROOM_TYPES + 1 and np.allclose(fr.sum(axis=1), x[:, COL['utility']], atol=1e-5), 'rows sum to the frontier count'
+    assert fr.sum() > 0
+    # objects_seen against the definition, from the robot's own belief
+    b = a.belief
+    ys, xs = np.nonzero(b.obj > 0)
+    assert len(ys) > 0, 'the test episode must have seen an object'
+    pts = np.stack((xs * 0.4 + b.map_info.map_origin_x, ys * 0.4 + b.map_info.map_origin_y), axis=1)
+    expected = np.zeros((len(aux['coords']), N_OBJECTS), dtype=np.float32)
+    for i, c in enumerate(aux['coords']):
+        for p, cat in zip(pts, b.obj[ys, xs] - 1):
+            if np.linalg.norm(p - c) <= 4.0 + 1e-9:
+                expected[i, cat] = 1
+    assert np.array_equal(x[:, COL['objects_seen']], expected) and expected.sum() > 0
+    # critic: same node order, explored flag last, objects of the true room on every node, prior still 0
+    gt = build_privileged_observation(a, obs, aux, ep.env, ep.true_locations())
+    n = x.shape[0]
+    assert gt['node_inputs'].shape[1] == 52
+    assert np.all(gt['node_inputs'][:n, -1] == 1) and np.all(gt['node_inputs'][n:, -1] == 0)
+    assert np.all(gt['node_inputs'][:, COL['relevance']] == 0)
+    order_cells = get_cell_position_from_coords(aux['coords'], ep.env.gt_info).reshape(-1, 2)
+    truth = np.zeros((len(order_cells), N_OBJECTS), dtype=bool)
+    for i, (cx, cy) in enumerate(order_cells):
+        rid = ep.env.semantics.room_id[cy, cx]
+        for inst in ep.env.semantics.instances:
+            if inst['room'] == rid:
+                truth[i, inst['category']] = True
+    assert np.array_equal(gt['node_inputs'][:n, COL['objects_seen']] > 0, truth)
+    assert np.allclose(gt['node_inputs'][:n, COL['frontier_rooms']], fr)
+    assert np.all(gt['node_inputs'][n:, COL['frontier_rooms']] == 0)
+print('ok')
+'''
+
+
+def test_e2e_observation_and_privileged_columns():
+    import subprocess
+    env = dict(os.environ, SEMMARL_E2E='1')
+    out = subprocess.run([sys.executable, '-c', E2E_SCRIPT, ROOT, TEST_MAP], env=env, cwd=ROOT, capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.strip().endswith('ok'), out.stderr[-2000:]
+
+
+def test_aux_labels_are_the_objects_of_the_true_room():
+    from semantic_marl.utils import get_cell_position_from_coords
+    ep, data = _collected_episode(aux_labels=True)
+    assert 'aux_labels' not in _collected_episode()[1][0]['obs'], 'labels are stored only when asked for'
+    # the first transition of robot 0 was built from the first observation of a same-seed episode: rebuild it
+    twin = Episode(TEST_MAP, make_planner('nearest', rng=np.random.default_rng(0)), n_agents=2, seed=2, max_steps=5)
+    coords = twin.map_round_and_observe(0)[0][1]['coords']
+    labels = np.unpackbits(data[0]['obs']['aux_labels'], axis=1, count=N_OBJECTS).astype(bool)
+    sem = ep.env.semantics
+    cells = get_cell_position_from_coords(coords, ep.env.gt_info).reshape(-1, 2)
+    truth = np.zeros((len(cells), N_OBJECTS), dtype=bool)
+    for i, (x, y) in enumerate(cells):
+        for inst in sem.instances:
+            if inst['room'] == sem.room_id[y, x]:
+                truth[i, inst['category']] = True
+    assert labels.shape == truth.shape and labels.any() and np.array_equal(labels, truth)
+
+
+def test_e2e_reward_is_recomputed_from_its_ingredients(monkeypatch):
+    import random
+    import semantic_marl.rollout as rollout
+    from config import W_SEMANTIC_IND, W_SEMANTIC_TEAM
+    from semantic_marl.buffer import blend_reward
+    from semantic_marl.semantics import NOVEL_CELL_CONSTANT
+    monkeypatch.setattr(rollout, 'USE_E2E_FEATURES', True)
+    _, data = _collected_episode(prior_weight=0.3)
+    assert all(np.isclose(tr['reward'], blend_reward(tr['reward_parts'], 0.3)) for tr in data)
+    _, data0 = _collected_episode(prior_weight=0.0)
+    _, data1 = _collected_episode(prior_weight=1.0)
+    for tr, t0, t1 in zip(data, data0, data1):
+        assert tr['reward_parts'] == t0['reward_parts'] == t1['reward_parts'], 'the ingredients do not depend on the weight'
+        rest, ip, ic, tp, tc = tr['reward_parts']
+        # w = 0: a constant weight per novel cell, no number of the prior table; w = 1: the prior only
+        assert np.isclose(t0['reward'], rest + NOVEL_CELL_CONSTANT * (W_SEMANTIC_IND * ic + W_SEMANTIC_TEAM * tc))
+        assert np.isclose(t1['reward'], rest + W_SEMANTIC_IND * ip + W_SEMANTIC_TEAM * tp)
+    assert any(tr['reward_parts'][2] > 0 for tr in data), 'some novel area must have been seen'
+    # the buffer re-weights at sampling time
+    buf = ReplayBuffer(100)
+    buf.extend(data)
+    random.seed(0)
+    reward = buf.sample(len(data), 'cpu', True, True, prior_weight=0.0)[5].flatten().numpy()
+    assert np.allclose(np.sort(reward), np.sort([t['reward'] for t in data0]), atol=1e-5)
+
+
+def test_aux_head_loss_decreases_and_sac_update_logs_it():
+    import random
+    from train import aux_terms
+    torch.manual_seed(0)
+    ep, data = _collected_episode(aux_labels=True, n_agents=2, steps=4)
+    buf = ReplayBuffer(100)
+    buf.extend(data)
+    random.seed(1)
+    batch = buf.sample(len(data), 'cpu', True, True, extras=True)
+    obs, labels = batch[0], batch[-1]['aux_labels']
+    policy = PolicyNet(NODE_INPUT_DIM, 32, 36, aux_objects=N_OBJECTS)
+    opt = torch.optim.Adam(policy.parameters(), lr=1e-2)
+    first = None
+    for _ in range(30):
+        _, logits = policy.forward_with_aux(*obs)
+        bce, acc = aux_terms(logits, labels, obs[1])
+        first = bce.item() if first is None else first
+        opt.zero_grad(); bce.backward(); opt.step()
+    assert bce.item() < 0.7 * first
+    q1, q2, t1, t2 = (QNet(NODE_INPUT_DIM, 32, 36, 3) for _ in range(4))
+    log_alpha = torch.tensor([-2.0], requires_grad=True)
+    opts = tuple(torch.optim.Adam(p, lr=1e-3) for p in (policy.parameters(), q1.parameters(), q2.parameters(), [log_alpha]))
+    stats = sac_update(buf.sample(4, 'cpu', True, True, extras=True), policy, q1, q2, t1, t2, opts, log_alpha, 0.1, aux_weight=1.0)
+    assert len(stats) == 11 and np.all(np.isfinite(stats))

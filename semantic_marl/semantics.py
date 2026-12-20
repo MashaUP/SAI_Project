@@ -219,3 +219,7 @@ def mean_relevance(targets):
     if len(targets) == 0:
         return 0.0
     return float(OBJECT_ROOM_PRIOR[:, list(targets)].max(axis=1).mean())
+
+
+# room-blind weight of a novel cell once the annealed prior is gone: mean over all single targets, so the reward keeps its size
+NOVEL_CELL_CONSTANT = float(np.mean([mean_relevance([t]) for t in range(N_OBJECTS)]))

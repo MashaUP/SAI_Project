@@ -72,8 +72,9 @@ def _load_policy(path, zeroed=()):
         from semantic_marl.agent import NODE_INPUT_DIM, check_feature_flags
         from semantic_marl.model import PolicyNet
         torch.set_num_threads(1)
-        net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN)
         ckpt = torch.load(path, map_location='cpu')
+        aux = ckpt['policy_model'].get('aux_head.weight')  # trained with the auxiliary loss: the head is in the weights
+        net = PolicyNet(NODE_INPUT_DIM, C.EMBEDDING_DIM, C.NUM_ANGLES_BIN, 0 if aux is None else aux.shape[0])
         check_feature_flags(ckpt, path, zeroed)
         net.load_state_dict(ckpt['policy_model'])
         net.eval()
@@ -93,8 +94,10 @@ def apply_checkpoint_flags(path):
         return None
     os.environ['SEMMARL_USE_PRIOR'] = '1' if flags['use_prior'] else '0'
     os.environ['SEMMARL_USE_ROOM'] = '1' if flags['use_room'] else '0'
+    os.environ['SEMMARL_E2E'] = '1' if flags.get('e2e', False) else '0'  # checkpoints older than the flag: off
     C.USE_PRIOR_FEATURES = bool(flags['use_prior'])
     C.USE_ROOM_FEATURES = bool(flags['use_room'])
+    C.USE_E2E_FEATURES = bool(flags.get('e2e', False))
     return flags
 
 

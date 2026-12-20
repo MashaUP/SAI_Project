@@ -10,7 +10,7 @@ between actor and critic.
 """
 import numpy as np
 
-from config import FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, USE_PRIOR_FEATURES, USE_ROOM_FEATURES
+from config import FRONTIER_CELL_SIZE, NUM_ANGLES_BIN, USE_E2E_FEATURES, USE_PRIOR_FEATURES, USE_ROOM_FEATURES
 from semantic_marl.agent import COL, NODE_INPUT_DIM
 from semantic_marl.semantics import relevance_of_room_types
 
@@ -51,8 +51,12 @@ def build_privileged_observation(agent, obs, aux, env, true_locations):
     x[:, COL['room']] = 0
     if USE_ROOM_FEATURES:
         x[np.arange(n), COL['room'].start + room] = 1
-    if USE_PRIOR_FEATURES:
+    if USE_PRIOR_FEATURES and not USE_E2E_FEATURES:
         x[:, COL['relevance']] = relevance_of_room_types(room, targets)
+    if USE_E2E_FEATURES:
+        # what the policy can only learn to guess: the objects actually in the room of every node (frontier_rooms of
+        # unexplored nodes stays 0, like utility)
+        x[:, COL['objects_seen']] = env.room_objects(gt.cells[order])
     goal = np.zeros(n, dtype=np.float32)
     goal_gt = set()
     for t in targets:

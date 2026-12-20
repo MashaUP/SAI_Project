@@ -152,6 +152,7 @@ class SemanticEnv:
         self.gt_info = MapInfo(self.ground_truth, self.origin_x, self.origin_y, CELL_SIZE)
         self.semantics = generate_semantics(self.ground_truth == FREE, np.random.default_rng(sem_seed))
         self.gt_graph = GroundTruthGraph(self.gt_info)
+        self._room_object_table = None
 
         # goal nodes of every instance
         self.instance_goals = [self.gt_graph.goal_nodes_for_cells(*inst['cells']) for inst in self.semantics.instances]
@@ -210,6 +211,20 @@ class SemanticEnv:
                 if len(spurious):
                     obj[spurious] = self.noise_rng.integers(1, N_OBJECTS + 1, size=len(spurious))
         return Packet(ys=ys, xs=xs, occ=occ, room=room, obj=obj, step=step)
+
+    def room_objects(self, cells):
+        """(n, N_OBJECTS) bool: object categories present in the ground-truth room of each (x, y) cell.
+        Privileged: critic input and auxiliary-loss labels, never an agent observation."""
+        if self._room_object_table is None:
+            table = np.zeros((int(self.semantics.room_id.max()) + 1, N_OBJECTS), dtype=bool)
+            for inst in self.semantics.instances:
+                table[inst['room'], inst['category']] = True
+            self._room_object_table = table
+        cells = np.asarray(cells, dtype=int).reshape(-1, 2)
+        room = self.semantics.room_id[cells[:, 1], cells[:, 0]]
+        out = np.zeros((len(cells), N_OBJECTS), dtype=bool)
+        out[room >= 0] = self._room_object_table[room[room >= 0]]
+        return out
 
     def team_novel(self, packet):
         """Mask (over packet cells) of cells the team has not seen yet."""

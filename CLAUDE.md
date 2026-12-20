@@ -32,6 +32,7 @@ python evaluate.py --planners nearest semantic --n-maps 100          # baselines
 python train.py                                # full training (Ray, values in config.py)
 python train.py --workers 0 --smoke            # in-process tiny run, good for debugging
 python train.py --run-name e2a --no-prior      # ablations: e2b = --no-prior --no-room, e4 = --train-algo 0
+python train.py --run-name e2e --e2e --aux-weight 1 --prior-anneal 4000 --sensor-range 5 --episodes 8000   # end-to-end semantics (docs/end_to_end_semantics_plan.md)
 # scripts/colab_train.ipynb                    # Colab T4 training + Drive checkpointing (--resume)
 python evaluate.py --planners policy semantic --checkpoint runs/e1/model/checkpoint.pth --gifs 3
 python scripts/eval_suite.py --checkpoint runs/e1/model/checkpoint.pth --tag e1   # all report settings
@@ -62,10 +63,10 @@ python scripts/show_semantic_map.py maps/test/1.png --out /tmp/sem.png
 | `semantic_marl/belief.py` | `Packet` (observed cells + labels) and `LocalBelief` (one robot's map) |
 | `semantic_marl/comm.py` | `Message`, `CommChannel` (range / drop / delay), `resolve_conflicts` |
 | `semantic_marl/node_manager.py` | per-robot exploration graph (MARVEL logic, dict-based, scipy Dijkstra) |
-| `semantic_marl/agent.py` | decentralized agent: messages, graph update, observation, action decoding. `COL` = feature layout |
+| `semantic_marl/agent.py` | decentralized agent: messages, graph update, observation, action decoding. `COL` = feature layout; `--e2e` appends 21 raw columns (frontier cells per room type, objects seen), 51 in all |
 | `semantic_marl/privileged.py` | critic-only observation with ground truth |
 | `semantic_marl/planners.py` | `PolicyPlanner`, `NearestFrontierPlanner`, `SemanticFrontierPlanner`, `UtilityFrontierPlanner` (the semantic one without the prior), `ExpectedSemanticFrontierPlanner` (`expected`: corridor and unknown frontier cells worth the prior expected in an unseen room, `relevance_with_unknown`) |
-| `semantic_marl/rollout.py` | `Episode`: the decision loop, rewards, metrics, training transitions |
+| `semantic_marl/rollout.py` | `Episode`: the decision loop, rewards, metrics, training transitions; with `--e2e` the reward ingredients (`reward_parts`), re-weighted at sampling by `buffer.blend_reward` |
 | `semantic_marl/buffer.py` | observation compression, dynamic-padding collate, replay buffer |
 | `semantic_marl/model.py` | MARVEL networks; attention via SDPA, same maths and parameters |
 | `train.py` / `evaluate.py` | entry points |

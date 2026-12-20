@@ -201,7 +201,7 @@ class Decoder(nn.Module):
 
 
 class PolicyNet(nn.Module):
-    def __init__(self, node_dim, embedding_dim, num_angles_bin):
+    def __init__(self, node_dim, embedding_dim, num_angles_bin, aux_objects=0):
         super(PolicyNet, self).__init__()
 
         # Graph Encoder
@@ -223,6 +223,10 @@ class PolicyNet(nn.Module):
 
         # pointer
         self.pointer = SingleHeadAttention(embedding_dim)
+
+        # Auxiliary head (training only, `train.py --aux-weight`): which of `aux_objects` object categories are in
+        # the room of every node. Not created by default, so checkpoints without it are unchanged.
+        self.aux_head = nn.Linear(embedding_dim, aux_objects) if aux_objects > 0 else None
 
     def encode_graph(self, node_inputs, node_padding_mask, edge_mask, frontier_distribution):
         node_feature = self.initial_embedding(node_inputs)
@@ -286,6 +290,16 @@ class PolicyNet(nn.Module):
                                   enhanced_node_feature, current_edge, edge_padding_mask, headings_visited, neighbor_best_headings)
 
         return logp
+
+    def forward_with_aux(self, node_inputs, node_padding_mask, edge_mask, current_index,
+                         current_edge, edge_padding_mask, frontier_distribution, headings_visited, neighbor_best_headings):
+        """forward() plus the auxiliary logits (b, n, aux_objects) from the same encoder pass."""
+        enhanced_node_feature = self.encode_graph(node_inputs, node_padding_mask, edge_mask, frontier_distribution)
+        current_node_feature, enhanced_current_node_feature = self.decode_state(
+            enhanced_node_feature, current_index, node_padding_mask)
+        logp = self.output_policy(current_node_feature, enhanced_current_node_feature,
+                                  enhanced_node_feature, current_edge, edge_padding_mask, headings_visited, neighbor_best_headings)
+        return logp, self.aux_head(enhanced_node_feature)
 
 
 class QNet(nn.Module):

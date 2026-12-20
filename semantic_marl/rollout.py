@@ -20,15 +20,15 @@ import numpy as np
 from config import (CELL_SIZE, COMM_DELAY, FRONTIER_CELL_SIZE, COMM_DROP_PROB, COMM_RANGE, FOV, FREE, GIF_DIR, MAX_EPISODE_STEP, N_AGENTS,
                     NODE_RESOLUTION, NUM_ANGLES_BIN, NUM_HEADING_CANDIDATES, NUM_SIM_STEPS, OBJ_FN_PROB, OBJ_FP_PROB, ROOM_LABEL_SHUFFLE,
                     ROOM_NOISE_PROB, R_STEP, R_TARGET_REACHED, R_TARGET_SEEN, SEMANTIC_FUSION, SENSOR_RANGE,
-                    SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, USE_PRIOR_FEATURES, VELOCITY, W_EXPLORE, W_PROGRESS, W_SEMANTIC_IND,
+                    SUCCESS_MODE, TARGETS_PER_EPISODE, UNKNOWN, USE_E2E_FEATURES, USE_PRIOR_FEATURES, VELOCITY, W_EXPLORE, W_PROGRESS, W_SEMANTIC_IND,
                     W_SEMANTIC_TEAM, YAW_RATE)
 from semantic_marl.agent import Agent
-from semantic_marl.buffer import compress_obs
+from semantic_marl.buffer import blend_reward, compress_obs
 from semantic_marl.comm import CommChannel, resolve_conflicts
 from semantic_marl.env import SemanticEnv
 from semantic_marl.motion import compute_allowable_heading, smooth_heading_change
 from semantic_marl.privileged import agent_indices_in_own_graph, build_privileged_observation
-from semantic_marl.semantics import mean_relevance, relevance_of_room_types
+from semantic_marl.semantics import mean_relevance, relevance_of_room_types, relevance_with_unknown
 from semantic_marl.utils import coords_key, get_cell_position_from_coords
 
 
@@ -69,7 +69,8 @@ class Episode:
                  n_targets=TARGETS_PER_EPISODE, comm_range=COMM_RANGE, comm_drop=COMM_DROP_PROB, comm_delay=COMM_DELAY,
                  room_noise=ROOM_NOISE_PROB, obj_fn=OBJ_FN_PROB, obj_fp=OBJ_FP_PROB, semantic_fusion=SEMANTIC_FUSION,
                  success_mode=SUCCESS_MODE, max_steps=MAX_EPISODE_STEP, seed=None, collect=False, record=False,
-                 gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False, room_shuffle=ROOM_LABEL_SHUFFLE):
+                 gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False, room_shuffle=ROOM_LABEL_SHUFFLE,
+                 prior_weight=1.0, aux_labels=False):
         self.env = SemanticEnv(map_path, n_agents, fov, sensor_range, n_targets=n_targets, seed=seed,
                                room_noise=room_noise, obj_fn=obj_fn, obj_fp=obj_fp, room_shuffle=room_shuffle)
         self.comm = CommChannel(n_agents, comm_range, comm_drop, comm_delay, rng=np.random.default_rng(None if seed is None else seed + 1))
@@ -85,6 +86,10 @@ class Episode:
         self.gif_dir = gif_dir
         self.device = device
         self.episode_id = episode_id
+        # --e2e: weight of the hand-written prior in the novel-area reward (train.py recomputes it at sampling time)
+        self.e2e = bool(USE_E2E_FEATURES)
+        self.prior_weight = prior_weight
+        self.aux_labels = aux_labels  # store the objects of every node's true room in the transitions (auxiliary loss)
         self.agents = [Agent(i, n_agents, self.env, fov, sensor_range, device, semantic_fusion=semantic_fusion) for i in range(n_agents)]
         for i, a in enumerate(self.agents):
             a.reset(self.env.start_locations[i], self.env.start_headings[i], self.env.initial_packet, self.env.start_packets[i])
@@ -136,7 +141,8 @@ class Episode:
         return float(len(rooms)) * mean_relevance(targets)
 
     def execute(self, step, finals, headings):
-        """Step 6. Returns per-robot dicts with the raw reward ingredients and the team's novel relevance."""
+        """Step 6. Returns per-robot dicts with the raw reward ingredients and the team's novel relevance
+        (with --e2e: the pair (prior-weighted sum, cell count) of the cells new to the team)."""
         info = [{} for _ in self.agents]
         cells_path, headings_path = [], []
         targets = self.env.remaining_targets
@@ -149,7 +155,8 @@ class Episode:
             headings_path.append(smooth_heading_change(a.heading, final_heading, NUM_SIM_STEPS))
             inf['final_heading'] = final_heading
             inf['novel_relevance'] = 0.0
-        team_relevance = 0.0
+            inf['novel_prior'], inf['novel_count'] = 0.0, 0
+        team_relevance, team_count = 0.0, 0
         width = self.env.shape[1]
         for l in range(NUM_SIM_STEPS):
             packets = [self.env.sense_cell(cells_path[q][l], headings_path[q][l], step) for q in range(self.n_agents)]
@@ -159,12 +166,20 @@ class Episode:
             for q, (a, packet, nv) in enumerate(zip(self.agents, packets, novel)):
                 self.env.mark_team(packet)
                 a.observe(packet)
-                if nv.any():
+                if nv.any() and self.e2e:
+                    info[q]['novel_prior'] += float(relevance_with_unknown(packet.room[nv].astype(int), targets).sum())
+                    info[q]['novel_count'] += int(nv.sum())
+                elif nv.any():
                     info[q]['novel_relevance'] += self.relevance_sum(packet.room[nv], targets)
             flat = np.concatenate([p.ys[nv] * width + p.xs[nv] for p, nv in zip(packets, novel)])
             if flat.size:
                 rooms = np.concatenate([p.room[nv] for p, nv in zip(packets, novel)])
-                team_relevance += self.relevance_sum(rooms[np.unique(flat, return_index=True)[1]], targets)
+                unique_rooms = rooms[np.unique(flat, return_index=True)[1]]
+                if self.e2e:
+                    team_relevance += float(relevance_with_unknown(unique_rooms.astype(int), targets).sum())
+                    team_count += len(unique_rooms)
+                else:
+                    team_relevance += self.relevance_sum(unique_rooms, targets)
             if self.record and (self.record_substeps or l == NUM_SIM_STEPS - 1):
                 self.frames.append(self.render(step, [cp[l] for cp in cells_path], [hp[l] for hp in headings_path]))
         for a, target, inf in zip(self.agents, finals, info):
@@ -179,7 +194,7 @@ class Episode:
             travel_angle = np.degrees(np.arctan2(target[1] - a.location[1], target[0] - a.location[0]) % (2 * np.pi))
             inf['explore_reward'] = float(utility_reward + np.cos(np.radians(inf['final_heading'] - travel_angle)))
             a.move_to(target, inf['final_heading'])
-        return info, team_relevance
+        return info, ((team_relevance, team_count) if self.e2e else team_relevance)
 
     # --------------------------------------------------------------------------------- main loop
     def run(self):
@@ -220,30 +235,36 @@ class Episode:
             timeout = step >= self.max_steps
 
             # rewards
-            team = (R_STEP + W_EXPLORE * env.team_frontier_reward()
-                    + W_SEMANTIC_TEAM * team_relevance / self.sem_norm
-                    + R_TARGET_SEEN * len(newly_seen) + R_TARGET_REACHED * len(newly_reached))
-            rewards = []
-            for a, inf, db in zip(self.agents, info, d_before):
-                progress = 0.0
-                if known_targets:
-                    da = env.distance_to_goal(a.location, known_targets)
-                    if np.isfinite(da) and np.isfinite(db):
-                        progress = (db - da) / NODE_RESOLUTION
-                r = (W_EXPLORE * inf['explore_reward'] + W_SEMANTIC_IND * inf['novel_relevance'] / self.sem_norm
-                     + W_PROGRESS * progress + team)
-                rewards.append(float(r))
+            reward_parts = [None] * self.n_agents
+            if self.e2e:
+                rewards, reward_parts = self._e2e_rewards(info, d_before, known_targets, newly_seen, newly_reached,
+                                                          team_relevance)
+            else:
+                team = (R_STEP + W_EXPLORE * env.team_frontier_reward()
+                        + W_SEMANTIC_TEAM * team_relevance / self.sem_norm
+                        + R_TARGET_SEEN * len(newly_seen) + R_TARGET_REACHED * len(newly_reached))
+                rewards = []
+                for a, inf, db in zip(self.agents, info, d_before):
+                    progress = self._progress(a, known_targets, db)
+                    r = (W_EXPLORE * inf['explore_reward'] + W_SEMANTIC_IND * inf['novel_relevance'] / self.sem_norm
+                         + W_PROGRESS * progress + team)
+                    rewards.append(float(r))
 
             if not (done or timeout) or self.collect:
                 next_obs_aux = self.map_round_and_observe(step)
             if self.collect:
                 for i, a in enumerate(self.agents):
+                    labels = None
+                    if self.aux_labels:
+                        labels = env.room_objects(get_cell_position_from_coords(obs_aux[i][1]['coords'], env.gt_info).reshape(-1, 2))
                     transitions[i].append({
-                        'obs': compress_obs(obs_aux[i][0]), 'gt': compress_obs(gt_obs[i]),
+                        'obs': compress_obs(obs_aux[i][0], aux_labels=labels), 'gt': compress_obs(gt_obs[i]),
                         'action': int(decisions[i][0]), 'reward': rewards[i], 'done': int(done),
                         'agent_idx': agent_indices_in_own_graph(a, cur_locs),
                         'agent_next_idx': agent_indices_in_own_graph(a, finals),
                     })
+                    if self.e2e:
+                        transitions[i][-1]['reward_parts'] = reward_parts[i]
             if done or timeout:
                 break
             obs_aux = next_obs_aux
@@ -262,6 +283,30 @@ class Episode:
             tag = 'success' if env.done else 'fail'
             self.metrics['gif'] = make_gif(self.gif_dir, f'{self.episode_id}_{env.map_name}_{self.planner.name}_n{self.n_agents}_{tag}', self.frames)
         return self.metrics, data
+
+    def _progress(self, agent, known_targets, d_before):
+        """Individual progress term: graph distance reduction towards a known target, per node spacing."""
+        if not known_targets:
+            return 0.0
+        d_after = self.env.distance_to_goal(agent.location, known_targets)
+        if np.isfinite(d_after) and np.isfinite(d_before):
+            return (d_before - d_after) / NODE_RESOLUTION
+        return 0.0
+
+    def _e2e_rewards(self, info, d_before, known_targets, newly_seen, newly_reached, team_novel):
+        """--e2e rewards. The novel-area terms are kept apart (prior-weighted sum and plain cell count, individual and
+        team) so that train.py can re-weight the prior later (buffer.blend_reward); `rest` is everything else."""
+        team_prior, team_count = team_novel
+        rest_team = (R_STEP + W_EXPLORE * self.env.team_frontier_reward()
+                     + R_TARGET_SEEN * len(newly_seen) + R_TARGET_REACHED * len(newly_reached))
+        rewards, parts = [], []
+        for a, inf, db in zip(self.agents, info, d_before):
+            rest = W_EXPLORE * inf['explore_reward'] + W_PROGRESS * self._progress(a, known_targets, db) + rest_team
+            p = [float(rest), inf['novel_prior'] / self.sem_norm, inf['novel_count'] / self.sem_norm,
+                 team_prior / self.sem_norm, team_count / self.sem_norm]
+            parts.append(p)
+            rewards.append(float(blend_reward(p, self.prior_weight)))
+        return rewards, parts
 
     def _flush_messages(self, step):
         """Deliver the last observations so that end-of-episode map metrics are meaningful."""

@@ -111,7 +111,14 @@ through `CommChannel`, so with a lossy channel the local maps really diverge (th
 | goal flag | a known target cell is within 4 m with line of sight |
 | room one-hot (7) | room type of the node cell (always known: nodes live on observed free cells) |
 | target one-hot (13) | categories still to be found (same for all nodes) |
-| target known | at least one goal node is known |
+| target known | at least one goal node is known (column 29) |
+| frontier rooms (8), `--e2e` only | frontier cells observable from the node, counted per room type of the cell as the robot knows it (7 types, last column unknown), divided like utility |
+| objects seen (13), `--e2e` only | 1 for every object category the robot has observed within 4 m (`OBJ_FEATURE_RADIUS`) of the node |
+
+With `--e2e` (end-to-end semantics, `docs/end_to_end_semantics_plan.md`) the input has 51 columns instead of 30, the
+two hand-written prior columns (semantic utility, relevance) are 0 and the network learns the room-object relations
+from the raw columns above. The critic gets the same columns with ground truth: `objects seen` holds the objects
+really in the room of every node.
 
 Plus MARVEL's per-node frontier distribution and visited headings (36 bins each) and the candidate
 headings of each neighbour. `USE_PRIOR_FEATURES` and `USE_ROOM_FEATURES` zero the semantic columns
@@ -134,6 +141,13 @@ headings (pruned by information gain). The robot always has to move.
 | target seen for the first time | team | +5 |
 | target reached | team | +20 (episode ends when every target is reached) |
 | progress towards a known target | individual | 0.5 per 4 m of ground-truth path shortened |
+
+With `--e2e` each novel free cell is worth `w * relevance_with_unknown(room) + (1 - w) * NOVEL_CELL_CONSTANT`, where `w` falls
+linearly from 1 to 0 over the first `--prior-anneal` episodes (default 4,000) and `NOVEL_CELL_CONSTANT` is the mean room-blind
+weight over the 13 targets. Every transition stores the ingredients (prior-weighted area and cell count, individual and team), and
+the reward is recomputed with the current `w` when a batch is sampled, so the critic never mixes weights. `--aux-weight W` adds an
+auxiliary loss to the policy: a head on the node embeddings predicts which object categories are in each node's true room
+(binary cross-entropy over the real nodes, ground truth used in training only; `Losses/aux_bce`, `Losses/aux_acc` in TensorBoard).
 
 With `USE_PRIOR_FEATURES = False` (ablation E2) the novel-area terms ignore room types: every novel free cell gets the same weight, the average relevance over room types, so the reward keeps its scale but carries no semantic prior.
 
@@ -189,6 +203,7 @@ python train.py --run-name e1                         # E1, full model
 python train.py --run-name e2a --no-prior             # E2a, no room/target prior features
 python train.py --run-name e2b --no-prior --no-room   # E2b, also no room one-hot
 python train.py --run-name e4 --train-algo 0          # E4, plain SAC critic
+python train.py --run-name e2e --e2e --aux-weight 1 --prior-anneal 4000   # end-to-end semantics (see docs/)
 python train.py --run-name e1_pc_s1 --seed 1          # second seed: name the run <run>_s1
 tensorboard --logdir runs
 
