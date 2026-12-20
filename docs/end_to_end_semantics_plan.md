@@ -170,3 +170,19 @@ python train.py --run-name e2e5_fix --resume-from runs/e2e5_a2k/model/checkpoint
 
 Not done: the reward stored at collection time uses the default prior and explore weights (train.py recomputes it at sampling);
 `scripts/diagnose_semantics.py` groups still lack the e2e columns.
+
+### Outcome of `e2e5_fix` and the run from scratch `e2e5_rf`
+
+`e2e5_fix` (resumed from `e2e5_a2k` at episode 2,286 with the fixes on) got worse. Its checkpoint at episode 2,582 on the
+100 test maps at 5 m (Mac, greedy): success 0.73 (stochastic 0.88) against 0.97 for `e2e5_a2k` at episode 2,196, about 19
+more steps [+12, +27], SPL -0.09 [-0.14, -0.04]. All 27 failures never see the target. On map 76 the robots start in the
+target's room and leave it within three steps. Likely cause: the inherited critic still values the states before the
+target is seen with the old exploration reward, so seeing the target, which now switches the dense reward off, looks like a
+loss; bootstrapped values deflate slowly. From scratch the incentive is right: before the target is seen the dense reward
+nets about -0.25 per step, seeing and reaching it is worth about +55.
+
+Run `e2e5_rf`: same schedule as `e2e5_a2k` (prior annealed over 2,000 episodes, 4,000 in all), only the reward differs.
+
+```bash
+python train.py --run-name e2e5_rf --e2e --aux-weight 1 --prior-anneal 2000 --sensor-range 5 --episodes 4000 --target-reward 50 --room-weight 2 --explore-final 0.1 --explore-off-when-known
+```
