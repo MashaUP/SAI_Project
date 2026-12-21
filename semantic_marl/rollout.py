@@ -64,6 +64,21 @@ def final_heading_candidate(agent, obs, aux, node_coords, action, fallback):
     return float(aux['heading_bins'][w[0], action % NUM_HEADING_CANDIDATES] * (360 / NUM_ANGLES_BIN))
 
 
+def frontier_distance_potential(aux):
+    """Local geodesic distance, in step-penalty units per graph spacing.
+
+    Suspend the frontier signal when a reachable target is already known.
+    A graph with no reachable frontier also has zero potential.
+    """
+    reachable = np.isfinite(aux['dist'])
+    if np.any(reachable & (aux['goal'] > 0)):
+        return 0.0
+    candidates = reachable & (aux['utility'] > 0)
+    if not candidates.any():
+        return 0.0
+    return -abs(R_STEP) * float(aux['dist'][candidates].min()) / NODE_RESOLUTION
+
+
 class Episode:
     def __init__(self, map_path, planner, n_agents=N_AGENTS, fov=FOV, sensor_range=SENSOR_RANGE,
                  n_targets=TARGETS_PER_EPISODE, comm_range=COMM_RANGE, comm_drop=COMM_DROP_PROB, comm_delay=COMM_DELAY,
@@ -71,7 +86,7 @@ class Episode:
                  success_mode=SUCCESS_MODE, max_steps=MAX_EPISODE_STEP, seed=None, collect=False, record=False,
                  gif_dir=GIF_DIR, device='cpu', episode_id=0, record_substeps=False, room_shuffle=ROOM_LABEL_SHUFFLE,
                  prior_weight=1.0, aux_labels=False, target_reward=R_TARGET_REACHED, room_weight=W_TARGET_ROOM,
-                 explore_off_when_known=EXPLORE_OFF_WHEN_KNOWN, explore_weight=W_EXPLORE, potential_shaping=POTENTIAL_SHAPING):
+                 explore_off_when_known=EXPLORE_OFF_WHEN_KNOWN, explore_weight=W_EXPLORE, potential_shaping=POTENTIAL_SHAPING, frontier_distance_shaping=False):
         self.env = SemanticEnv(map_path, n_agents, fov, sensor_range, n_targets=n_targets, seed=seed,
                                room_noise=room_noise, obj_fn=obj_fn, obj_fp=obj_fp, room_shuffle=room_shuffle)
         self.comm = CommChannel(n_agents, comm_range, comm_drop, comm_delay, rng=np.random.default_rng(None if seed is None else seed + 1))
@@ -97,6 +112,9 @@ class Episode:
         self.explore_weight = explore_weight
         # --potential-shaping: running totals of the shaped components (per robot, and for the team) before this step
         self.potential_shaping = potential_shaping
+        self.frontier_distance_shaping = frontier_distance_shaping
+        if frontier_distance_shaping and not (self.e2e and potential_shaping):
+            raise ValueError("Frontier distance shaping requires e2e potential shaping")
         self._cum_ind = [np.zeros(3) for _ in range(n_agents)]  # prior, count, room (divided by sem_norm)
         self._cum_team = np.zeros(4)  # prior, count, room, frontier
         self.aux_labels = aux_labels  # store the objects of every node's true room in the transitions (auxiliary loss)
@@ -269,8 +287,16 @@ class Episode:
                          + W_PROGRESS * progress + team)
                     rewards.append(float(r))
 
-            if not (done or timeout) or self.collect:
+            if not (done or timeout) or self.collect or (self.frontier_distance_shaping and not done):
                 next_obs_aux = self.map_round_and_observe(step)
+            if self.frontier_distance_shaping:
+                for i, (_, aux) in enumerate(obs_aux):
+                    before = frontier_distance_potential(aux)
+                    after = 0.0 if done else frontier_distance_potential(next_obs_aux[i][1])
+                    shaping = GAMMA * after - before
+                    rewards[i] += shaping
+                    # Distance shaping has a fixed weight, independent of replay's prior annealing.
+                    reward_parts[i][0] += shaping
             if self.collect:
                 for i, a in enumerate(self.agents):
                     labels = None

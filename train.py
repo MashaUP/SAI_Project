@@ -79,6 +79,10 @@ def parse_args():
                    help='--e2e: episodes over which the prior weight in the novel-area reward falls from 1 to 0')
     p.add_argument('--aux-weight', type=float, default=C.AUX_LOSS_WEIGHT,
                    help='weight of the auxiliary loss: predict the object categories in the true room of every node (0 = off)')
+    p.add_argument('--aux-anneal', type=int, default=0,
+                   help='episodes over which auxiliary weight falls linearly to zero (0 = constant)')
+    p.add_argument('--frontier-distance-shaping', action='store_true',
+                   help='add a discounted local frontier-distance potential')
     p.add_argument('--target-reward', type=float, default=C.R_TARGET_REACHED,
                    help='team reward when a target is reached (--e2e runs: 50 makes ending the episode worth more than exploring on)')
     p.add_argument('--room-weight', type=float, default=C.W_TARGET_ROOM,
@@ -106,6 +110,10 @@ def parse_args():
         p.error('--potential-shaping needs --e2e')
     if args.potential_shaping and args.explore_off_when_known:
         p.error('--potential-shaping and --explore-off-when-known do not mix')
+    if args.aux_anneal < 0:
+        p.error('--aux-anneal must be nonnegative')
+    if args.frontier_distance_shaping and not args.potential_shaping:
+        p.error('--frontier-distance-shaping requires --potential-shaping')
     if args.smoke:
         args.workers = min(args.workers, 2)
         args.episodes = 6
@@ -122,7 +130,8 @@ def episode_kwargs(args):
                 room_noise=args.room_noise, obj_fn=args.obj_fn, obj_fp=args.obj_fp,
                 semantic_fusion=C.SEMANTIC_FUSION and not args.no_fusion, max_steps=args.max_steps,
                 aux_labels=args.aux_weight > 0, target_reward=args.target_reward, room_weight=args.room_weight,
-                explore_off_when_known=args.explore_off_when_known, potential_shaping=args.potential_shaping)
+                explore_off_when_known=args.explore_off_when_known, potential_shaping=args.potential_shaping,
+                frontier_distance_shaping=args.frontier_distance_shaping)
 
 
 def map_list(directory):
@@ -191,6 +200,10 @@ def explore_weight(episode, anneal, final=C.W_EXPLORE_FINAL):
     return final + (C.W_EXPLORE - final) * prior_weight(episode, anneal)
 
 
+def auxiliary_weight(episode, initial, anneal):
+    return initial * prior_weight(episode, anneal) if anneal > 0 else initial
+
+
 def aux_terms(logits, labels, padding_mask):
     """Auxiliary loss on the policy's node embeddings: binary cross-entropy and accuracy over the real nodes only
     (padding_mask: 1 = padded, shape (b, 1, n))."""
@@ -212,16 +225,17 @@ def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, ent
     # between the two uses, so the old second forward gave exactly the same values.
     q1_out, q2_out = run_critic(q1, state), run_critic(q2, state)
     q_values = torch.min(q1_out, q2_out).detach()
-    if aux_weight > 0:
+    if extra:
         logp, aux_logits = policy.forward_with_aux(*obs)
     else:
         logp = policy(*obs)
     alpha = log_alpha.exp().detach()
     policy_loss = torch.sum(logp.exp().unsqueeze(2) * (alpha * logp.unsqueeze(2) - q_values), dim=1).mean()
     total_loss = policy_loss
-    if aux_weight > 0:
+    if extra:
         aux_bce, aux_accuracy = aux_terms(aux_logits, extra[0]['aux_labels'], obs[1])
-        total_loss = policy_loss + aux_weight * aux_bce
+        if aux_weight > 0:
+            total_loss = policy_loss + aux_weight * aux_bce
     policy_opt.zero_grad()
     total_loss.backward()
     policy_grad = torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=100)
@@ -253,7 +267,7 @@ def sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, ent
 
     stats = [reward.mean().item(), value_next.mean().item(), policy_loss.item(), q1_loss.item(), -entropy.mean().item(),
              policy_grad.item(), q_grad.item(), log_alpha.item(), alpha_loss.item()]
-    if aux_weight > 0:
+    if extra:
         stats += [aux_bce.item(), aux_accuracy.item()]
     return stats
 
@@ -335,8 +349,9 @@ def main():
             raise ValueError(f"{resume_path} was trained with --seed {ckpt.get('seed', 0)}, "
                              f'not {args.seed}: use the same --seed or another --run-name')
         for key, value in (('aux_weight', args.aux_weight), ('prior_anneal', args.prior_anneal if args.e2e else None),
-                           ('potential_shaping', args.potential_shaping)):
-            if value is not None and key in ckpt and ckpt[key] != value:  # the e2e flag itself is checked with the feature flags
+                           ('potential_shaping', args.potential_shaping), ('aux_anneal', args.aux_anneal),
+                           ('frontier_distance_shaping', args.frontier_distance_shaping)):
+            if value is not None and (key in ckpt or key in ('aux_anneal', 'frontier_distance_shaping')) and ckpt.get(key, 0) != value:  # the e2e flag itself is checked with the feature flags
                 raise ValueError(f"{resume_path} was trained with {key} {ckpt[key]}, not {value}: "
                                  f'use the same value or another --run-name')
         if args.aux_weight > 0 and ckpt.get('aux_weight', 0.0) == 0:
@@ -429,7 +444,7 @@ def main():
                                               prior_weight=prior_weight(episode, args.prior_anneal) if args.e2e else None,
                                               explore_weight=explore_weight(episode, args.prior_anneal, args.explore_final)),
                         lambda batch: sac_update(batch, policy, q1, q2, q1_target, q2_target, opts, log_alpha, entropy_target,
-                                                 args.aux_weight))
+                                                 auxiliary_weight(episode, args.aux_weight, args.aux_anneal)))
                     if dropped:
                         oom_drops += dropped
                         print(f'CUDA out of memory on a batch of large graphs: dropped {dropped} batch(es), {oom_drops} so far')
@@ -453,6 +468,7 @@ def main():
                          'Losses/QGrad', 'Losses/LogAlpha', 'Losses/AlphaLoss']
                 if args.aux_weight > 0:
                     names += ['Losses/aux_bce', 'Losses/aux_acc']
+                    writer.add_scalar('Losses/aux_weight', auxiliary_weight(episode, args.aux_weight, args.aux_anneal), episode)
                 if args.e2e:
                     writer.add_scalar('Reward/prior_weight', prior_weight(episode, args.prior_anneal), episode)
                     writer.add_scalar('Reward/explore_weight', explore_weight(episode, args.prior_anneal, args.explore_final), episode)
@@ -483,7 +499,8 @@ def main():
                         # informational: changing the reward on --resume-from is the point, so these are never checked
                         'target_reward': args.target_reward, 'room_weight': args.room_weight,
                         'explore_final': args.explore_final, 'explore_off_when_known': args.explore_off_when_known,
-                        'potential_shaping': args.potential_shaping}
+                        'potential_shaping': args.potential_shaping, 'aux_anneal': args.aux_anneal,
+                        'frontier_distance_shaping': args.frontier_distance_shaping}
                 save_checkpoint(ckpt, f'{model_dir}/checkpoint.pth')
                 print(f'saved checkpoint at episode {episode} ({updates} updates)')
     except KeyboardInterrupt:
