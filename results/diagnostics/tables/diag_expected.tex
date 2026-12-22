@@ -1,0 +1,18 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \caption{Semantic frontier that values the unknown (expected) against the utility frontier (4 robots)}
+  \label{tab:diag_expected}
+  \begin{adjustbox}{max width=\linewidth}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Sensor range & \makecell[r]{Steps\\{}utility} & \makecell[r]{Steps\\{}semantic} & \makecell[r]{Steps\\{}expected} & \makecell[r]{$\Delta$ steps expected -\\{}utility [95\% CI]} & $\Delta$ SPL [95\% CI] & p \\
+    \midrule
+    10 m & 17.5 & 18.1 & 16.8 & \makecell[r]{$-$0.7\\\scriptsize [$-$1.5, $+$0.1]} & \makecell[r]{$+$0.040\\\scriptsize [$+$0.012, $+$0.067]} & 0.230 \\
+    5 m & 27.0 & 29.3 & 26.1 & \makecell[r]{$-$0.9\\\scriptsize [$-$3.0, $+$0.9]} & \makecell[r]{$+$0.021\\\scriptsize [$+$0.002, $+$0.040]} & 0.359 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \par\smallskip\parbox{\linewidth}{\footnotesize The expected planner is the semantic frontier (w = 0.1) with corridor and unknown frontier cells counted at the prior expected in an unseen room (mean over the non-corridor room types) instead of 0. Same 100 test episodes, paired with the utility planner at the same range; p Holm-corrected over the two ranges. A test per target category (100 episodes each) was run on macOS only.}
+\end{table}
