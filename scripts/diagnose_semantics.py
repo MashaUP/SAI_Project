@@ -52,7 +52,7 @@ GROUPS = {
 }
 SWAP = 'target'  # not a column group: another target category, with semantic features recomputed for it
 RELABEL = 'relabel'  # not a column group: room types renamed as in the shuffled-labels check, semantics recomputed
-PLANNERS = ['policy', 'semantic', 'utility', 'nearest']
+PLANNERS = ['policy', 'semantic', 'expected', 'utility', 'nearest']
 KNOCKOUTS = ['guidepost', 'teammates', 'frontiers', 'visited', 'prior', 'rooms', 'prior+rooms']
 
 
@@ -418,7 +418,7 @@ def main():
 
 # ------------------------------------------------------------------------------------------------- report
 
-LABEL = {'policy': 'Learned policy', 'semantic': 'Semantic frontier', 'utility': 'Utility frontier (no prior)',
+LABEL = {'policy': 'Learned policy', 'semantic': 'Semantic frontier', 'expected': 'Semantic frontier, unknown at the expected prior', 'utility': 'Utility frontier (no prior)',
          'nearest': 'Nearest frontier'}
 SEARCH_COLUMNS = ['prior_differs', 'rooms_differ', 'utility_differs', 'relevant_frontier', 'chosen_on_guidepost',
                   'chosen_max_utility']
@@ -503,8 +503,9 @@ def report():
     weights = sorted({float(lab[len('semantic_w'):]) for lab, _ in timing_all if lab.startswith('semantic_w')}, reverse=True)
     if weights and ranges:
         cmp = {}
+        variants = weights + [0.1]
         for r in ranges:
-            for w in weights + [0.1]:
+            for w in variants:
                 rows_w = timing_all.get(('semantic' if w == 0.1 else f'semantic_w{w:g}', r))
                 if rows_w:
                     cmp[(w, r)] = (as_episodes(rows_w), A.paired(as_episodes(rows_w), as_episodes(timing_all[('utility', r)])))
@@ -513,7 +514,7 @@ def report():
             cmp[k][1]['steps']['p_holm'] = p_adj
         rows = [['utility only (w → ∞)'] + [x for r in ranges for x in
                                              (f'{mean_of(as_episodes(timing_all[("utility", r)])):.1f}', '-', '')]]
-        for w in weights + [0.1]:
+        for w in variants:
             row = [f'{w:g}' + (' (default)' if w == 0.1 else '')]
             for r in ranges:
                 e, c = cmp.get((w, r), (None, None))
@@ -529,14 +530,38 @@ def report():
                                 f'on the same 100 episodes at the same range (training and all other results: {C.SENSOR_RANGE:g} m); '
                                 'p Holm-corrected over the table.')
 
+    # 1c. the semantic planner that values the unknown (expected) against the utility planner: its own family
+    if ranges and any(('expected', r) in timing_all for r in ranges):
+        rng_label = {'': f'{C.SENSOR_RANGE:g} m', '_r5': '5 m'}
+        rows, cmps = [], []
+        for r in ranges:
+            if ('expected', r) not in timing_all:
+                continue
+            e = as_episodes(timing_all[('expected', r)])
+            c = A.paired(e, as_episodes(timing_all[('utility', r)]))
+            semantic = as_episodes(timing_all[('semantic', r)]) if ('semantic', r) in timing_all else None
+            cmps.append(c)
+            rows.append([rng_label[r], f'{mean_of(as_episodes(timing_all[("utility", r)])):.1f}',
+                         f'{mean_of(semantic):.1f}' if semantic else '-', f'{mean_of(e):.1f}', A.f_diff(c['steps'], 1),
+                         A.f_diff(c['spl'], 3)])
+        for row, p_adj in zip(rows, A.holm([c['steps']['p'] for c in cmps])):
+            row.append(A.f_p(p_adj))
+        tables.write('diag_expected', 'Semantic frontier that values the unknown (expected) against the utility frontier (4 robots)',
+                     ['Sensor range', 'Steps\nutility', 'Steps\nsemantic', 'Steps\nexpected', 'Δ steps expected -\nutility [95% CI]',
+                      'Δ SPL [95% CI]', 'p'], rows,
+                     note='The expected planner is the semantic frontier (w = 0.1) with corridor and unknown frontier cells '
+                          'counted at the prior expected in an unseen room (mean over the non-corridor room types) instead '
+                          'of 0. Same 100 test episodes, paired with the utility planner at the same range; p Holm-corrected '
+                          'over the two ranges. A test per target category (100 episodes each) was run on macOS only.')
+
     # 2. when is the target's room seen, compared with the target
     named = lambda lab: not lab.startswith('semantic_w')
     timing = {lab: rows_t for (lab, r), rows_t in timing_all.items() if r == '' and named(lab)}
-    order = [t for t in timing if t not in LABEL] + [t for t in ('semantic', 'utility', 'nearest') if t in timing]
+    order = [t for t in timing if t not in LABEL] + [t for t in ('semantic', 'expected', 'utility', 'nearest') if t in timing]
     rows = []
     for r_suffix in ('', '_r5'):
         found_r = {lab: rows_t for (lab, r), rows_t in timing_all.items() if r == r_suffix and named(lab)}
-        for t in [t for t in found_r if t not in LABEL] + [t for t in ('semantic', 'utility', 'nearest') if t in found_r]:
+        for t in [t for t in found_r if t not in LABEL] + [t for t in ('semantic', 'expected', 'utility', 'nearest') if t in found_r]:
             r = found_r[t]
             get = lambda k: np.array([float(x[k]) for x in r], dtype=float)
             lead = get('lead')

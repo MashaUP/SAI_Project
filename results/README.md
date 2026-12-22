@@ -70,7 +70,8 @@ the trained checkpoints, 4 robots, ideal channel, same 100 test episodes. `repor
 - `timing_<planner or run>_n4[_r5].csv`: per episode, when the team first sees a room that holds the target
   and the target itself, how relevant the area explored until then is, the reward split into its terms, and
   how much the prior narrows the search; `_r5`: 5 m sensor range instead of 10 m; `semantic_w<w>`: the
-  semantic planner with weight w of the plain frontier count (default 0.1).
+  semantic planner with weight w of the plain frontier count (default 0.1); `expected`: the semantic
+  planner with corridor and unknown frontier cells at the prior expected in an unseen room.
 - `inputs_<run>_n4.csv`: one row per decision of the greedy policy: whether the chosen node changes when one
   input group is shuffled across the nodes, when the room types are renamed (corridors kept) or when the
   target is swapped; `episodes/` holds the episodes themselves, identical to `results/<run>_ideal.csv` except
@@ -82,6 +83,7 @@ the trained checkpoints, 4 robots, ideal channel, same 100 test episodes. `repor
 ```bash
 python scripts/diagnose_semantics.py timing --planners semantic utility nearest semantic@0.3 semantic@1 semantic@3
 python scripts/diagnose_semantics.py timing --planners semantic utility semantic@0.3 semantic@1 semantic@3 --sensor-range 5
+python scripts/diagnose_semantics.py timing --planners expected                       # also with --sensor-range 5
 python scripts/diagnose_semantics.py timing --planners policy --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc   # also e1_pc_s1, e2b
 python scripts/diagnose_semantics.py inputs --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc                    # also e1_pc_s1, e2b
 python scripts/diagnose_semantics.py knockout --checkpoint runs/e1_pc/model/checkpoint.pth --tag e1_pc --groups frontiers guidepost teammates visited   # also e1_pc_s1

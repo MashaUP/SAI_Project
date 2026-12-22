@@ -475,7 +475,7 @@ channel, the same 100 test episodes); every table is in
 semantics can only help in the last decisions of a search, so even a planner built on the prior gains
 nothing from it, and the reward gives the policy no reason to care.
 
-1. **The prior is worth nothing even to a planner built on it.** The `utility` planner is the
+1. **The prior is worth little even to a planner built on it.** The `utility` planner is the
    semantic frontier with the prior switched off. It is as fast as the semantic frontier with 2, 4
    and 8 robots (semantic - utility: +0.5 [-1.2, +2.1], +0.6 [-0.4, +1.8] and +0.5 [-0.7, +1.6]
    steps). No weighting of the prior helps: with every frontier cell counting P(target | room type) + w,
@@ -483,14 +483,18 @@ nothing from it, and the reward gives the policy no reason to care.
    rooms are seen only in part and the label arrives earlier, a strong prior even tends to hurt (+2.3
    [+0.6, +4.0] steps with the default weight, +1.6 [+0.5, +2.7] with w = 0.3; p = 0.06 and 0.05
    after correction).
-   *Follow-up (19 December, preliminary, macOS, not yet in `results/`):* part of this is how the prior
+   *Follow-up (19 December):* part of this is how the prior
    was used. The semantic frontier gives corridor and unknown frontier cells a weight of 0, the same as
    a room of the wrong type, so it never prefers leaving a living room for the unknown when it looks
    for a toilet. The `expected` planner (`--planners expected`) gives them the prior expected in an
    unseen room instead. With one target category per run (100 episodes each, 4 robots): at 10 m it
    ties with `utility` for all 13 categories; at 5 m it needs fewer steps for 10 of 13, clearly for
    toilet (-3.0 [-4.6, -1.5] of 35) and sink (-1.2 [-2.4, 0.0] of 19), while the old semantic frontier
-   is slower than `utility` for 8 of 13. To be re-run on the reference platform before it is reported.
+   is slower than `utility` for 8 of 13 (these per-category runs: macOS only). On the reference platform
+   and the usual test episodes (mixed targets, `results/diagnostics/timing_expected_*`), `expected` -
+   `utility` is -0.7 [-1.5, +0.1] steps at 10 m and -0.9 [-3.0, +0.9] at 5 m, not significant, with a
+   small SPL gain (+0.040 [+0.012, +0.067] and +0.021 [+0.002, +0.040]). Used this way the prior no
+   longer hurts and helps a little, about one step at most.
 2. **The semantics act only at the end of a search.** Room types are drawn from the room size alone
    (`assign_room_types`), with no rule on which room is next to which, so a label says nothing about
    the rooms not seen yet: the prior can only point inside a room already in view. The full model
